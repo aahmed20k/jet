@@ -76,6 +76,8 @@
   <div class="tb" id="tDn" style="right:24px;bottom:266px;display:none">DOWN</div>
   <div class="tb" id="tJump" style="right:24px;bottom:110px;display:none">JUMP</div>
   <div class="tb" id="tJet" style="right:96px;bottom:130px;display:none">JET<br>PACK</div>
+  <div class="tb" id="tCar" style="right:168px;bottom:130px;display:none">CAR</div>
+  <div class="tb" id="tBrake" style="right:24px;bottom:110px;display:none">HAND<br>BRAKE</div>
   <div class="tb" id="tCam" style="right:14px;top:60px">CAM</div>
   <div class="tb" id="tEject" style="right:82px;top:60px">EJECT</div>
   <div class="tb" id="tReset" style="right:150px;top:60px">RESET</div>
@@ -107,6 +109,8 @@
     <tr><td>X</td><td>Eject — parachute down, then walk around</td></tr>
     <tr><td>On foot</td><td>WASD move, arrows or mouse look, Shift boost, Space jump</td></tr>
     <tr><td>G</td><td>Jetpack on/off — Space up, Ctrl down, WASD fly</td></tr>
+    <tr><td>E</td><td>Get in / out of a car. Cars are parked around the airfield and across the map</td></tr>
+    <tr><td>Driving</td><td>W/S gas and brake, A/D steer, Shift boost, Space handbrake, Tab garage</td></tr>
     <tr><td>Tab</td><td>Hangar: paint and tune your jet</td></tr>
     <tr><td>C</td><td>Camera: cockpit / chase / orbit — on foot: first / third person</td></tr>
     <tr><td>R</td><td>Respawn at the runway</td></tr>
@@ -135,6 +139,16 @@
   <label>Walk speed <input type="range" id="pWalk" min="3" max="30" step="0.5" value="6"><output>6.00</output></label>
   <label>Pilot boost <input type="range" id="pRun" min="1.2" max="5" step="0.1" value="2"><output>2.00</output></label>
   <label>Jetpack speed <input type="range" id="pFly" min="5" max="120" step="1" value="25"><output>25.00</output></label>
+  <div id="garage" style="display:none">
+  <h2>Garage — this car only</h2>
+  <label>Paint <input type="color" id="gColor" value="#c8452b"><output></output></label>
+  <label>Trim <input type="color" id="gTrim" value="#1d2226"><output></output></label>
+  <label>Size <input type="range" id="gSize" min="0.6" max="2.5" step="0.05" value="1"><output>1.00</output></label>
+  <label>Engine <input type="range" id="gEngine" min="0.3" max="4" step="0.05" value="1"><output>1.00</output></label>
+  <label>Top speed <input type="range" id="gTop" min="0.4" max="4" step="0.05" value="1"><output>1.00</output></label>
+  <label>Grip <input type="range" id="gGrip" min="0.3" max="2.5" step="0.05" value="1"><output>1.00</output></label>
+  <label>Boost <input type="range" id="gBoost" min="1" max="4" step="0.1" value="1.8"><output>1.80</output></label>
+  </div>
   <h2>Monsters</h2>
   <label>Monster speed <input type="range" id="pMon" min="0" max="25" step="0.5" value="7"><output>7.00</output></label>
   <label>Pack size <input type="range" id="pPack" min="0" max="12" step="1" value="5"><output>5.00</output></label>
@@ -216,7 +230,7 @@ function makeChunk(cx, cz) {
   const m = new THREE.Mesh(geo, groundMat);
   m.position.set(ox, 0, oz); m.receiveShadow = true;
   g.add(m);
-  g.userData.targets = []; g.userData.solids = [];
+  g.userData.targets = []; g.userData.solids = []; g.userData.cars = [];
   const n = 4 + Math.floor(hash(cx * 7.3, cz * 3.1) * 5);
   for (let i = 0; i < n; i++) {
     const x = ox + (hash(cx + i * 0.37, cz + 11) - 0.5) * CH, z = oz + (hash(cx + 5, cz + i * 0.53) - 0.5) * CH;
@@ -230,6 +244,16 @@ function makeChunk(cx, cz) {
       const sz = 30 + hash(z, x) * 60;
       const b = new THREE.Mesh(boxGeo, bldgMat); b.scale.set(24, sz, 24);
       b.position.set(x, h + sz / 2, z); b.castShadow = true; g.add(b); g.userData.solids.push(b);
+    }
+  }
+  // cars: a row at the airfield, one or two scattered elsewhere on dry land
+  if (cx === 0 && cz === 0) {
+    for (let i = 0; i < 5; i++) placeCar(g, { id: "airfield-" + i }, 60, -440 + i * 12, Math.PI / 2);
+  } else {
+    const nc = hash(cx * 3.3, cz * 5.9) < 0.5 ? 1 : 2;
+    for (let i = 0; i < nc; i++) {
+      const x = ox + (hash(cx + i * 0.71, cz + 3.3) - 0.5) * CH * 0.8, z = oz + (hash(cx + 2.2, cz + i * 0.91) - 0.5) * CH * 0.8;
+      if (terrainH(x, z) >= 0) placeCar(g, { id: cx + "," + cz + "-" + i }, x, z, hash(x, z) * 6.28);
     }
   }
   if (hash(cx * 2.1, cz * 4.7) < 0.6) {
@@ -247,9 +271,55 @@ function updateChunks(px, pz) {
     if (!chunks.has(k)) { const c = makeChunk(ccx + dx, ccz + dz); chunks.set(k, c); scene.add(c); }
   }
   for (const [k, c] of chunks) if (!want.has(k)) {
+    for (const car of c.userData.cars) { const i = cars.indexOf(car); if (i >= 0) cars.splice(i, 1); }
     c.traverse(o => { if (o.isMesh && o.geometry !== boxGeo && o.geometry !== balloonGeo) o.geometry.dispose(); });
     scene.remove(c); chunks.delete(k);
   }
+}
+// ---------- cars ----------
+const cars = [];
+const carSpecs = new Map();          // id -> customized spec (survives chunk unload)
+const PALETTE = ["#c8452b", "#2b6fc8", "#e8c33a", "#f2f2ee", "#2a2a2e", "#3a9d5a", "#8a3fc0", "#e07a2a"];
+const wheelGeo = new THREE.CylinderGeometry(0.42, 0.42, 0.32, 14); wheelGeo.rotateZ(Math.PI / 2);
+const matTyre = new THREE.MeshLambertMaterial({ color: 0x1a1a1a }), matGlass = new THREE.MeshPhongMaterial({ color: 0x8fb4cc, shininess: 100, transparent: true, opacity: 0.5 });
+const matLamp = new THREE.MeshBasicMaterial({ color: 0xfff3c0 }), matTail = new THREE.MeshBasicMaterial({ color: 0xff2a1a });
+function makeCar(id, seed) {
+  const spec = carSpecs.get(id) || { color: PALETTE[Math.floor(hash(seed, 7) * PALETTE.length)], trim: "#1d2226", size: 1, engine: 1, top: 1, grip: 1, boost: 1.8 };
+  carSpecs.set(id, spec);
+  const g = new THREE.Group();
+  const matPaint = new THREE.MeshPhongMaterial({ color: spec.color, shininess: 90 });
+  const matTrim = new THREE.MeshLambertMaterial({ color: spec.trim });
+  const body = new THREE.Mesh(new THREE.BoxGeometry(2.0, 0.6, 4.4), matPaint); body.position.y = 0.75;
+  const cabin = new THREE.Mesh(new THREE.BoxGeometry(1.7, 0.55, 2.2), matGlass); cabin.position.set(0, 1.32, -0.2);
+  const roof = new THREE.Mesh(new THREE.BoxGeometry(1.75, 0.08, 2.25), matPaint); roof.position.set(0, 1.62, -0.2);
+  const bumperF = new THREE.Mesh(new THREE.BoxGeometry(2.05, 0.25, 0.3), matTrim); bumperF.position.set(0, 0.55, 2.25);
+  const bumperR = bumperF.clone(); bumperR.position.z = -2.25;
+  const lampL = new THREE.Mesh(new THREE.BoxGeometry(0.35, 0.15, 0.05), matLamp); lampL.position.set(-0.65, 0.85, 2.22);
+  const lampR = lampL.clone(); lampR.position.x = 0.65;
+  const tailL = new THREE.Mesh(new THREE.BoxGeometry(0.35, 0.15, 0.05), matTail); tailL.position.set(-0.65, 0.85, -2.22);
+  const tailR = tailL.clone(); tailR.position.x = 0.65;
+  const wheels = [];
+  for (const [x, z] of [[-1.0, 1.4], [1.0, 1.4], [-1.0, -1.4], [1.0, -1.4]]) {
+    const w = new THREE.Mesh(wheelGeo, matTyre); w.position.set(x, 0.42, z); g.add(w); wheels.push(w);
+  }
+  // simple interior for the seat view
+  const dashC = new THREE.Mesh(new THREE.BoxGeometry(1.6, 0.3, 0.5), matTrim); dashC.position.set(0, 1.15, 0.85);
+  const wheelC = new THREE.Mesh(new THREE.TorusGeometry(0.2, 0.03, 6, 20), matTrim); wheelC.position.set(-0.4, 1.2, 0.55); wheelC.rotation.x = 0.5;
+  g.add(body, cabin, roof, bumperF, bumperR, lampL, lampR, tailL, tailR, dashC, wheelC);
+  g.traverse(o => { if (o.isMesh) o.castShadow = true; });
+  g.userData = { car: true, id, spec, speed: 0, steer: 0, wheels, matPaint, matTrim, wheelC, cabin };
+  applyCarSpec(g);
+  return g;
+}
+function applyCarSpec(c) {
+  const d = c.userData;
+  d.matPaint.color.set(d.spec.color); d.matTrim.color.set(d.spec.trim);
+  c.scale.setScalar(d.spec.size);
+}
+function placeCar(g, c, x, z, rot) {
+  const car = makeCar(c.id, x * 0.013 + z * 0.007);
+  car.position.set(x, Math.max(0, terrainH(x, z)), z); car.rotation.y = rot;
+  g.add(car); cars.push(car); g.userData.cars.push(car);
 }
 function* allTargets() { for (const c of chunks.values()) for (const t of c.userData.targets) if (t.visible) yield t; }
 function* allSolids() { for (const c of chunks.values()) for (const t of c.userData.solids) if (t.visible) yield t; }
@@ -323,7 +393,7 @@ function applySpec() {
 }
 
 // ---------- pilot (after eject) ----------
-const pilot = { cam: 0, jetpack: false, boost: 1, caught: false, active: false, pos: new THREE.Vector3(), vel: new THREE.Vector3(), yaw: 0, pitch: 0, chute: false, grounded: false };
+const pilot = { car: null, cam: 0, jetpack: false, boost: 1, caught: false, active: false, pos: new THREE.Vector3(), vel: new THREE.Vector3(), yaw: 0, pitch: 0, chute: false, grounded: false };
 const chute = new THREE.Mesh(new THREE.SphereGeometry(4, 16, 8, 0, Math.PI * 2, 0, Math.PI / 2), new THREE.MeshLambertMaterial({ color: 0xe6e6dc, side: THREE.DoubleSide }));
 chute.visible = false; scene.add(chute);
 const lines = new THREE.LineSegments(new THREE.BufferGeometry().setFromPoints([
@@ -368,6 +438,7 @@ function handleKey(code) {
   if (e.code === "KeyX") eject();
   if (e.code === "KeyG" && pilot.active && !pilot.caught) { pilot.jetpack = !pilot.jetpack; if (pilot.jetpack) { pilot.chute = false; pilot.grounded = false; } flashFor(pilot.jetpack ? "Jetpack on" : "Jetpack off", 1200); snd.play(pilot.jetpack ? "jetpackOn" : "click"); }
   if (e.code === "KeyF") fire();
+  if (e.code === "KeyE") toggleCar();
   if (e.code === "KeyM") muteBtn.click();
   if (e.code === "KeyH") { help.style.display = ""; state.paused = true; (document.exitPointerLock && document.exitPointerLock()); }
 }
@@ -428,13 +499,16 @@ const tapBtn = (id, code) => document.getElementById(id).addEventListener("point
 holdBtn("tBoost", "ShiftLeft");   // boost in the jet, sprint on foot
 holdBtn("tThrUp", "ShiftRight"); holdBtn("tThrDn", "ControlLeft");
 holdBtn("tUp", "Space"); holdBtn("tDn", "ControlLeft"); holdBtn("tJump", "Space");
-tapBtn("tFire", "KeyF"); tapBtn("tCam", "KeyC"); tapBtn("tEject", "KeyX"); tapBtn("tReset", "KeyR"); tapBtn("tHangar", "Tab"); tapBtn("tJet", "KeyG");
+tapBtn("tFire", "KeyF"); tapBtn("tCam", "KeyC"); tapBtn("tEject", "KeyX"); tapBtn("tReset", "KeyR"); tapBtn("tHangar", "Tab"); tapBtn("tJet", "KeyG"); tapBtn("tCar", "KeyE"); holdBtn("tBrake", "Space");
 function updateTouchButtons() {
   if (!touchMode.on) return;
   const foot = pilot.active;
   const show = (id, v) => document.getElementById(id).style.display = v ? "flex" : "none";
   show("tFire", !foot); show("tThrUp", !foot); show("tThrDn", !foot); show("tEject", !foot);
-  show("tJump", foot && !pilot.jetpack); show("tUp", foot && pilot.jetpack); show("tDn", foot && pilot.jetpack); show("tJet", foot);
+  const inCar = !!pilot.car;
+  show("tJump", foot && !pilot.jetpack && !inCar); show("tUp", foot && pilot.jetpack); show("tDn", foot && pilot.jetpack); show("tJet", foot && !inCar);
+  show("tCar", foot && (inCar || !!nearestCar(6.75))); show("tBrake", inCar);
+  document.getElementById("tCar").textContent = inCar ? "EXIT" : "CAR";
 }
 document.getElementById("go").onclick = start;
 function start() { snd.resume(); help.style.display = "none"; state.paused = false; if (!touchMode.on) (renderer.domElement.requestPointerLock && renderer.domElement.requestPointerLock()); }
@@ -464,6 +538,7 @@ addEventListener("mousemove", e => {
 // hangar
 function toggleHangar() {
   const open = hangar.style.display !== "block";
+  if (open) syncGarage();
   hangar.style.display = open ? "block" : "none";
   state.paused = open || help.style.display !== "none";
   if (open) (document.exitPointerLock && document.exitPointerLock()); else if (!touchMode.on) (renderer.domElement.requestPointerLock && renderer.domElement.requestPointerLock());
@@ -481,7 +556,7 @@ document.getElementById("hangarReset").onclick = () => {
 };
 
 function respawn() {
-  pilot.active = false; pilot.jetpack = false; pilot.caught = false; chute.visible = lines.visible = false; clearMonsters();
+  pilot.active = false; pilot.jetpack = false; pilot.caught = false; pilot.car = null; chute.visible = lines.visible = false; clearMonsters();
   jet.position.set(0, 1.5 * spec.size, -420);
   jet.quaternion.identity();
   jet.visible = true;
@@ -596,16 +671,21 @@ const snd = (() => {
     update(dt) {
       const t = 0.08;
       const flying = !pilot.active && state.alive;
+      const car = pilot.car;
       const thr = flying ? state.throttle : 0, spd = pilot.active ? pilot.vel.length() : state.speed;
       // engine: pitch and volume follow throttle; volume drops slightly outside the cockpit
       const inside = !pilot.active && state.cam === 0;
       ramp(eng.frequency, 45 + thr * 70 + (state.boosting ? 25 : 0), 0.3);
       ramp(eng2.frequency, 67 + thr * 105, 0.3);
       ramp(engF.frequency, 200 + thr * 700, t);
-      ramp(engG.gain, flying ? (0.05 + thr * 0.28) * (inside ? 0.7 : 1) : 0, t);
+      if (car) {
+        const v = Math.abs(car.userData.speed) / 42, rev = Math.min(1, v * 1.4 + (keys.KeyW || pad.y > 0.2 ? 0.15 : 0));
+        ramp(eng.frequency, 30 + rev * 60, 0.2); ramp(eng2.frequency, 45 + rev * 90, 0.2); ramp(engF.frequency, 150 + rev * 500, t);
+        ramp(engG.gain, 0.12 + rev * 0.25, t);
+      } else ramp(engG.gain, flying ? (0.05 + thr * 0.28) * (inside ? 0.7 : 1) : 0, t);
       ramp(jetF.frequency, 500 + thr * 1500, t);
       ramp(jetG.gain, flying ? thr * 0.35 : 0, t);
-      ramp(abG.gain, flying && state.boosting ? 0.9 : (pilot.active && pilot.jetpack ? 0.35 : 0), 0.15);
+      ramp(abG.gain, (flying || car) && state.boosting ? 0.9 : (pilot.active && pilot.jetpack ? 0.35 : 0), 0.15);
       ramp(abF.frequency, pilot.active && pilot.jetpack ? 900 : 160, 0.2);
       // wind rises with airspeed (quieter inside the canopy)
       const wind = Math.min(1, spd / 250);
@@ -618,7 +698,7 @@ const snd = (() => {
       ramp(growlG.gain, g * g * 0.7, 0.2);
       ramp(growlLfo.frequency, 4 + g * 8, 0.3);
       // footsteps
-      if (pilot.active && pilot.grounded && !pilot.jetpack && !pilot.caught) {
+      if (pilot.active && pilot.grounded && !pilot.jetpack && !pilot.caught && !pilot.car) {
         const h = Math.hypot(pilot.vel.x, pilot.vel.z);
         if (h > 1) { stepT += dt * h * 0.5; if (stepT > 1) { stepT = 0; fx.step(); } }
       }
@@ -712,6 +792,7 @@ function stepPilot(dt) {
   if (keys.ArrowLeft) pilot.yaw += lk; if (keys.ArrowRight) pilot.yaw -= lk;
   if (keys.ArrowUp) pilot.pitch = Math.min(1.5, pilot.pitch + lk); if (keys.ArrowDown) pilot.pitch = Math.max(-1.5, pilot.pitch - lk);
   if (pilot.caught) { pilot.vel.set(0, 0, 0); return; }
+  if (pilot.car) { stepCar(dt); stepMonsters(dt); return; }
 
   const f = new THREE.Vector3(-Math.sin(pilot.yaw), 0, -Math.cos(pilot.yaw));
   const r = new THREE.Vector3(-f.z, 0, f.x);
@@ -761,6 +842,102 @@ function stepPilot(dt) {
   stepMonsters(dt);
 }
 
+// ---------- driving ----------
+function nearestCar(maxD) {
+  let best = null, bd = maxD;
+  for (const c of cars) { const d = c.position.distanceTo(pilot.pos); if (d < bd) { bd = d; best = c; } }
+  return best;
+}
+function toggleCar() {
+  if (!pilot.active || pilot.caught) return;
+  if (pilot.car) {
+    const c = pilot.car; pilot.car = null;
+    pilot.pos.copy(c.localToWorld(new THREE.Vector3(-1.6, 1.7, 0)));
+    pilot.vel.set(0, 0, 0); pilot.grounded = true; pilot.jetpack = false;
+    snd.play("click"); flashFor("Out of the car", 800);
+  } else {
+    const c = nearestCar(4.5 * 1.5);
+    if (!c) { flashFor("No car nearby — look for one on the airfield", 1500); return; }
+    if (!pilot.grounded && !pilot.jetpack) return;
+    pilot.car = c; pilot.jetpack = false; pilot.chute = false; pilot.grounded = true;
+    pilot.yaw = c.rotation.y; pilot.pitch = 0;
+    snd.play("click"); flashFor("W/S drive, A/D steer, Shift boost, Space handbrake, E to get out, Tab garage", 3000);
+  }
+  syncGarage();
+}
+function stepCar(dt) {
+  const c = pilot.car, d = c.userData, sp = d.spec;
+  if (!keys.ArrowLeft && !keys.ArrowRight && lookId === null) { let rel = pilot.yaw - c.rotation.y; rel = Math.atan2(Math.sin(rel), Math.cos(rel)); pilot.yaw = c.rotation.y + rel * (1 - Math.min(1, dt * 1.5)); }
+  const gas = Math.max(-1, Math.min(1, (keys.KeyW ? 1 : 0) - (keys.KeyS ? 1 : 0) + pad.y));
+  const steerIn = Math.max(-1, Math.min(1, (keys.KeyA ? 1 : 0) - (keys.KeyD ? 1 : 0) - pad.x));
+  const boosting = !!(keys.ShiftLeft || keys.ShiftRight) && pilot.boost > 0.02 && gas > 0;
+  pilot.boost = Math.max(0, Math.min(1, pilot.boost + (boosting ? -0.3 : 0.15) * dt));
+  state.boosting = boosting;
+  const brake = !!keys.Space;
+  const massK = Math.sqrt(sp.size);
+  const maxV = 42 * sp.top * (boosting ? sp.boost : 1);
+  const accel = 14 * sp.engine / massK;
+  if (gas > 0) d.speed += accel * gas * (boosting ? sp.boost : 1) * dt;
+  else if (gas < 0) d.speed += (d.speed > 1 ? -22 : accel * 0.5 * gas) * dt;   // brake, then reverse
+  d.speed -= d.speed * (brake ? 1.8 : 0.35) * dt;              // rolling drag / handbrake
+  d.speed -= Math.sign(d.speed) * 0.004 * d.speed * d.speed * dt;
+  d.speed = Math.max(-12 * sp.top, Math.min(maxV, d.speed));
+  // steering: sharper at low speed, softer at high; handbrake lets you slide
+  d.steer += (steerIn - d.steer) * Math.min(1, dt * 8);
+  const yawRate = d.steer * 1.7 * sp.grip * Math.min(1, Math.abs(d.speed) / 6) / (1 + Math.abs(d.speed) / (brake ? 20 : 45)) * (brake ? 1.6 : 1);
+  c.rotation.y += yawRate * dt * Math.sign(d.speed || 1);
+  const f = new THREE.Vector3(Math.sin(c.rotation.y), 0, Math.cos(c.rotation.y));
+  c.position.addScaledVector(f, d.speed * dt);
+  // slopes and water
+  const gh = terrainH(c.position.x, c.position.z);
+  if (gh < -3) { d.speed *= 0.9; }
+  c.position.y = Math.max(-3, gh);
+  const ahead = terrainH(c.position.x + f.x * 3, c.position.z + f.z * 3);
+  c.rotation.x = Math.atan2(ahead - Math.max(-3, gh), 3) * -1 * 0.8;
+  d.speed -= Math.sin(-c.rotation.x) * 9.8 * 0.5 * dt;   // gravity on hills
+  // walls
+  for (const t of allSolids()) {
+    const dx = c.position.x - t.position.x, dz = c.position.z - t.position.z, r = t.scale.x / 2 + 2.5 * sp.size;
+    if (Math.abs(dx) < r && Math.abs(dz) < r) {
+      if (Math.abs(d.speed) > 8) { snd.play("land"); }
+      c.position.x += Math.sign(dx) * (r - Math.abs(dx)) * 0.5; c.position.z += Math.sign(dz) * (r - Math.abs(dz)) * 0.5;
+      d.speed *= -0.3;
+    }
+  }
+  // run monsters over
+  for (let i = monsters.length - 1; i >= 0; i--) {
+    const m = monsters[i];
+    if (m.position.distanceTo(c.position) < 2.6 * sp.size && Math.abs(d.speed) > 6) { snd.play("explosion"); boom(m.position.clone().setY(m.position.y + 1), 4); scene.remove(m); monsters.splice(i, 1); flashFor("Splat", 800); }
+  }
+  // wheels, wheel, pilot follows car
+  for (const w of d.wheels) w.rotation.x += d.speed * dt / 0.42;
+  d.wheels[0].rotation.y = d.wheels[1].rotation.y = d.steer * 0.5;
+  d.wheelC.rotation.z = -d.steer * 1.2;
+  pilot.pos.copy(c.localToWorld(new THREE.Vector3(-0.4, 1.35, 0.1)));
+  pilot.vel.copy(f).multiplyScalar(d.speed);
+}
+// garage panel binds to the car you're sitting in
+const garageEl = document.getElementById("garage");
+const gFields = { gColor: "color", gTrim: "trim", gSize: "size", gEngine: "engine", gTop: "top", gGrip: "grip", gBoost: "boost" };
+function syncGarage() {
+  const c = pilot.car;
+  garageEl.style.display = c ? "" : "none";
+  if (!c) return;
+  for (const [id, key] of Object.entries(gFields)) {
+    const inp = document.getElementById(id); inp.value = c.userData.spec[key];
+    const out = inp.nextElementSibling; if (out && inp.type === "range") out.value = (+inp.value).toFixed(2);
+  }
+}
+for (const [id, key] of Object.entries(gFields)) {
+  const inp = document.getElementById(id);
+  inp.addEventListener("input", () => {
+    if (!pilot.car) return;
+    pilot.car.userData.spec[key] = inp.type === "range" ? +inp.value : inp.value;
+    const out = inp.nextElementSibling; if (out && inp.type === "range") out.value = (+inp.value).toFixed(2);
+    applyCarSpec(pilot.car);
+  });
+}
+
 // ---------- monsters ----------
 function makeMonster() {
   const g = new THREE.Group();
@@ -798,7 +975,7 @@ function stepMonsters(dt) {
     m.userData.phase += dt * spec.monster * 1.5;
     m.userData.legs.forEach((l, i) => l.rotation.x = Math.sin(m.userData.phase + (i % 2 ? Math.PI : 0)) * 0.6);
     const dy = pilot.pos.y - 1.7 - m.position.y;
-    if (d < 1.6 && dy < 2.5 && !pilot.caught) { pilot.caught = true; pilot.jetpack = false; snd.play("caught"); flash("Caught — press R"); }
+    if (d < 1.6 && dy < 2.5 && !pilot.caught && !pilot.car) { pilot.caught = true; pilot.jetpack = false; snd.play("caught"); flash("Caught — press R"); }
   }
 }
 // ---------- camera ----------
@@ -815,7 +992,24 @@ function updateCamera(dt) {
     legL.rotation.x = sw; legR.rotation.x = -sw; armL.rotation.x = -sw; armR.rotation.x = sw;
     if (!pilot.grounded) { legL.rotation.x = legR.rotation.x = pilot.jetpack ? 0.8 : 0.3; armL.rotation.x = armR.rotation.x = pilot.chute ? -2.6 : pilot.jetpack ? -1.4 : -0.8; }
     camera.quaternion.setFromEuler(e.set(pilot.pitch, pilot.yaw, 0, "YXZ"));
-    if (pilot.cam === 0) {
+    if (pilot.car) {
+      const c = pilot.car;
+      // head yaw is relative to the car so the view turns with it
+      const relYaw = pilot.yaw - c.rotation.y;
+      if (pilot.cam === 0) {
+        pilotBody.visible = false; c.userData.cabin.visible = false;
+        camera.position.copy(c.localToWorld(new THREE.Vector3(-0.4, 1.3, -0.1)));
+        camera.quaternion.copy(c.quaternion).multiply(headQ.setFromEuler(e.set(pilot.pitch, relYaw, 0, "YXZ")));
+      } else {
+        pilotBody.visible = false; c.userData.cabin.visible = true;
+        tmpV.set(0, 3, -9).multiplyScalar(c.userData.spec.size).applyAxisAngle(new THREE.Vector3(0, 1, 0), pilot.yaw - Math.PI);
+        camPos.lerp(tmpV.add(c.position), 1 - Math.pow(0.01, dt));
+        camera.position.copy(camPos);
+        const gh = Math.max(-6, terrainH(camera.position.x, camera.position.z)) + 0.6;
+        if (camera.position.y < gh) camera.position.y = gh;
+        camera.lookAt(c.position.x, c.position.y + 1, c.position.z);
+      }
+    } else if (pilot.cam === 0) {
       camera.position.copy(pilot.pos);
       pilotBody.visible = false;
     } else {

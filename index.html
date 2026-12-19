@@ -99,7 +99,7 @@
 
 <div id="help" class="panel">
   <h1>Free flight</h1>
-  Endless terrain, no missions. Full 6-DOF flight model (F-16-class): rotate at ~140 kt, stall around 120 kt clean, 9 g / 25° α limiter in FBW. You sit in the cockpit. Click the screen to grab the mouse and look around (or drag to look).
+  Endless terrain, no missions. Full 6-DOF flight model (F-16-class): rotate at ~140 kt, approach ~150 kt with flaps, stall around 120 kt clean, 9 g / 25° α limiter in FBW. You sit in the cockpit. Click the screen to grab the mouse and look around (or drag to look).
   <table>
     <tr><td>W / S</td><td>Nose up / nose down</td></tr>
     <tr><td>A / D</td><td>Roll</td></tr>
@@ -107,6 +107,7 @@
     <tr><td>Shift / Ctrl</td><td>Throttle up / down</td></tr>
     <tr><td>Space</td><td>Afterburner (hold, needs ≥90% throttle)</td></tr>
     <tr><td>B</td><td>Wheel brakes</td></tr>
+    <tr><td>G / Z / V</td><td>Gear · flaps · speedbrake (in the jet)</td></tr>
     <tr><td>L</td><td>Toggle fly-by-wire / direct law</td></tr>
     <tr><td>F / click</td><td>Fire missile</td></tr>
     <tr><td>X</td><td>Eject — parachute down, then walk around</td></tr>
@@ -241,7 +242,7 @@ window.FDM = (() => {
     // limits
     alphaLimit: 25 * D2R, gMax: 9, gMin: -3, rollRateMax: 300 * D2R, pFloorAlpha: 15 * D2R,
     // ground (placeholder contact model; stage 2 replaces with struts)
-    gearHeight: 1.9,
+    gearHeight: 2.1,
   };
 
   function interpCL(adeg) {
@@ -317,7 +318,7 @@ window.FDM = (() => {
       s.iG += gCmdEff * dt * 0.9;
       s.iG = Math.max(-1.2, Math.min(1.2, s.iG));
       const qCmd = ctl.pitch * 40 * D2R * limiter - Math.max(0, alpha - AC.alphaLimit) * 6;  // low-speed branch: pitch rate command, alpha-limited
-      const blend = Math.min(1, Math.max(0, (qbar - 3000) / 6000)); // 0 at <3 kPa, 1 at >9 kPa
+      const blend = Params.gearDown ? 0 : Math.min(1, Math.max(0, (qbar - 3000) / 6000)); // gear down = takeoff/landing gains (pitch-rate command); else 0 at <3 kPa, 1 at >9 kPa
       deCmd = blend * (0.35 * gCmdEff + s.iG + 2.2 * (-qr) * (1 - 0.5 * au)) + (1 - blend) * (0.9 * (qCmd - qr) + 0.25 * ctl.pitch) + s.trimDe;
       // roll: rate command
       const pCmd = ctl.roll * AC.rollRateMax * (alpha > AC.pFloorAlpha ? Math.max(0.3, 1 - (alpha - AC.pFloorAlpha) / (10 * D2R)) : 1);
@@ -337,7 +338,9 @@ window.FDM = (() => {
 
     // ---- coefficients ----
     const adeg = alpha * R2D;
-    let CL = interpCL(adeg) + AC.CLq * qh + AC.CLde * s.de * 0.4 + Params.flap * 0.45;
+    // leading-edge flaps schedule with alpha (F-16 style): delays the break a little
+    const lef = Math.max(0, Math.min(1, (alpha * R2D - 8) / 12));
+    let CL = interpCL(adeg) * (1 + 0.05 * lef) + AC.CLq * qh + AC.CLde * s.de * 0.4 + Params.flap * 0.28;
     const CLclean = interpCL(adeg);
     const sa = Math.sin(alpha);
     const CDi = AC.kInduced * CL * CL;
@@ -348,7 +351,7 @@ window.FDM = (() => {
     const dxcg = -AC.cgShiftFuel * (1 - s.fuel / AC.fuelMax);        // chords, negative = forward
     const Cma = AC.Cma + 3.6 * dxcg;
     const psFactor = Math.abs(adeg) > 30 ? 0.6 : 1;                    // elevator loses bite post-stall
-    const Cm = AC.Cm0 + Cma * alpha + AC.Cmq * qh + AC.Cmde * cm * psFactor * s.de - 0.3 * Math.abs(alpha) * Math.sign(alpha) * Math.max(0, Math.abs(adeg) - 35) / 30;
+    const Cm = AC.Cm0 + Cma * alpha + AC.Cmq * qh + AC.Cmde * cm * psFactor * s.de - 0.09 * Params.flap + 0.02 * Params.speedbrake - 0.3 * Math.abs(alpha) * Math.sign(alpha) * Math.max(0, Math.abs(adeg) - 35) / 30;
     const Cl = AC.Clb * beta + AC.Clp * ph + AC.Clr * rh + AC.Clda * cm * s.da + AC.Cldr * s.dr;
     const Cn = AC.Cnb * beta + AC.Cnr * rh + AC.Cnp * ph + AC.Cnda * s.da + AC.Cndr * s.dr;
 
@@ -408,54 +411,102 @@ window.FDM = (() => {
     }
   }
 
-  // Simple runway/ground contact: supports the jet on a plane at terrain height, kills sink,
-  // provides rolling drag, brakes and nosewheel steering. Reports a hard-landing sink rate.
+  // ---------- landing gear: three independent spring/damper struts with tires ----------
+  // Positions are strut attach points in the mesh frame (scaled). Wheel sits strutLen below the attach.
+  const GEAR = [
+    { name: "nose", attach: [0, -0.9, 4.6], strutLen: 1.0, travel: 0.35, k: 1.6e5, c: 2.6e4, brake: 0, steer: 1, radius: 0.28 },
+    { name: "left", attach: [-1.25, -0.6, -0.8], strutLen: 1.3, travel: 0.4, k: 3.2e5, c: 6.0e4, brake: 1, steer: 0, radius: 0.38 },
+    { name: "right", attach: [1.25, -0.6, -0.8], strutLen: 1.3, travel: 0.4, k: 3.2e5, c: 6.0e4, brake: 1, steer: 0, radius: 0.38 },
+  ];
+  AC.gearHeight = 2.1;              // CG height above ground at rest (static compression included)
+  AC.tailPoint = [0, -0.7, -8.2];   // tailstrike probe
+  AC.bellyPoint = [0, -1.4, 0];
+  AC.sinkWarn = 3.0, AC.sinkDamage = 4.5, AC.sinkCollapse = 7.0;  // m/s
   function makeGround(terrainH, opts) {
     opts = opts || {};
     return function (s, acc, wdot, m, dt) {
-      const gh = terrainH(s.pos[0], s.pos[2]);
-      const h = s.pos[1] - gh - AC.gearHeight * Params.scale;
-      s.agl = s.pos[1] - gh;
-      const upB = bodyToWorld(s.q, [0, 1, 0]), fwdB = bodyToWorld(s.q, [0, 0, 1]);
-      if (h <= 0.05 && upB[1] > 0.6) {
-        if (!s.onGround) { s.touchdownSink = -s.vel[1]; s.touchdownPitch = Math.asin(Math.max(-1, Math.min(1, fwdB[1]))); if (opts.onTouchdown) opts.onTouchdown(s); }
-        s.onGround = true;
-        // spring/damper on CG (stiff) + kill lateral slide
-        const pen = -h;
-        const kN = 9 * G0 * m, cN = 2 * Math.sqrt(kN * m) * 0.9;
-        const Fn = Math.max(0, kN * pen - cN * s.vel[1]);
-        acc[1] += Fn / m;
-        // level the aircraft toward ground plane (gear geometry) by damping pitch/roll
-        const pitch = Math.asin(Math.max(-1, Math.min(1, fwdB[1])));
-        const roll = Math.asin(Math.max(-1, Math.min(1, bodyToWorld(s.q, [1, 0, 0])[1])));
-        // tail-strike check hook
-        s.groundPitch = pitch;
-        const restPitch = 0.0;
-        // nosewheel stops the nose going below level; above level the elevator can rotate the jet (stage 2: real struts)
-        if (pitch < restPitch) wdot[0] += (pitch - restPitch) * 25 - s.w[0] * 8; else wdot[0] += -s.w[0] * 1.5;
-        wdot[2] += roll * 40 - s.w[2] * 10;
-        // rolling resistance + brakes + aero drag already; tires: strong lateral friction
-        const vg = [s.vel[0], 0, s.vel[2]];
-        const vgl = Math.hypot(vg[0], vg[2]);
-        const fwdH = norm([fwdB[0], 0, fwdB[2]]);
-        const vFwd = dot(vg, fwdH);
-        const vSide = len(sub(vg, scl(fwdH, vFwd)));
-        const sideDir = norm(sub(vg, scl(fwdH, vFwd)));
-        const mu = opts.brake ? opts.brake() * 0.45 : 0;
-        const roll_res = 0.02 + mu;
-        // longitudinal: rolling resistance + brakes, never able to reverse the wheel
-        const resA = Math.min(roll_res * G0, Math.abs(vFwd) / dt) * Math.sign(vFwd);
-        acc[0] -= fwdH[0] * resA; acc[2] -= fwdH[2] * resA;
-        // lateral: tires hold the line (capped so a landing with drift doesn't explode)
-        if (vSide > 1e-4) { const sideK = Math.min(vSide / dt, 8 * G0); acc[0] -= sideDir[0] * sideK; acc[2] -= sideDir[2] * sideK; }
-        // nosewheel steering blends out with speed
-        const steer = opts.steer ? opts.steer() : 0;
-        const nws = steer * 1.2 * Math.min(1, Math.max(0, vFwd) / 8) / (1 + Math.max(0, vFwd) / 25);
-        wdot[1] += (nws - s.w[1]) * 6;
-        s.vel[1] = Math.max(s.vel[1], -0.5);
-      } else {
-        s.onGround = false;
+      const sc = Params.scale;
+      const upW = bodyToWorld(s.q, [0, 1, 0]), fwdW = bodyToWorld(s.q, [0, 0, 1]), rightW = bodyToWorld(s.q, [1, 0, 0]);
+      const gh0 = terrainH(s.pos[0], s.pos[2]);
+      s.agl = s.pos[1] - gh0;
+      const ground = (p) => terrainH(p[0], p[2]);
+      let anyContact = false, totalFn = 0;
+      s.gearLoad = s.gearLoad || [0, 0, 0];
+      const Ix = AC.Ipitch * Math.pow(sc, 5), Iy = AC.Iyaw * Math.pow(sc, 5), Iz = AC.Iroll * Math.pow(sc, 5);
+      const steerIn = opts.steer ? opts.steer() : 0, brakeIn = opts.brake ? opts.brake() : 0;
+      const gearDown = Params.gearDown && !s.gearCollapsed;
+      if (gearDown) for (let i = 0; i < 3; i++) {
+        const g = GEAR[i];
+        const attachB = scl(g.attach, sc);
+        const rW = bodyToWorld(s.q, attachB);                   // attach rel. CG, world
+        const attachW = add(s.pos, rW);
+        const strutDir = scl(upW, -1);                           // strut points along body -y
+        const wheelW = add(attachW, scl(strutDir, g.strutLen * sc));
+        const gh = ground(wheelW);
+        const pen = gh + g.radius * sc - wheelW[1];               // positive = tire below ground
+        if (pen <= 0 || upW[1] < 0.3) { s.gearLoad[i] = 0; continue; }
+        anyContact = true;
+        // compression along strut; velocity of the attach point
+        const vAtt = add(s.vel, cross(bodyToWorld(s.q, s.w), rW));
+        const comp = Math.min(pen / Math.max(0.2, upW[1]), g.travel * sc * 1.5);
+        const compRate = -vAtt[1] / Math.max(0.2, upW[1]);        // ground-normal closure rate (the wheel rolls, so forward speed doesn't compress the strut)
+        const k = g.k * sc * sc, c = g.c * sc * sc;
+        const bottomed = comp > g.travel * sc;
+        let Fn = k * comp + c * compRate + (bottomed ? k * 8 * (comp - g.travel * sc) : 0);
+        Fn = Math.max(0, Fn);
+        s.gearLoad[i] = Fn; totalFn += Fn;
+        // normal force along world up (tire on ground), applied at the wheel
+        const Fvec = [0, Fn, 0];
+        // tire kinematics at contact patch
+        const rWheel = sub(wheelW, s.pos);
+        const vC = add(s.vel, cross(bodyToWorld(s.q, s.w), rWheel));
+        const vG = [vC[0], 0, vC[2]];
+        // wheel heading: nose gear steers
+        let headW = norm([fwdW[0], 0, fwdW[2]]);
+        if (g.steer) {
+          const nws = steerIn * 0.45 * Math.max(0.15, 1 / (1 + Math.hypot(vG[0], vG[2]) / 20));   // ±26° slow, blends out
+          const cs = Math.cos(nws), sn = Math.sin(nws);
+          headW = [headW[0] * cs + headW[2] * sn, 0, -headW[0] * sn + headW[2] * cs];
+        }
+        const sideW = [headW[2], 0, -headW[0]];
+        const vF = dot(vG, headW), vS = dot(vG, sideW);
+        const mu = 0.8;
+        // lateral: cornering stiffness saturating at friction circle
+        const slip = Math.atan2(vS, Math.max(Math.abs(vF), 1.5));
+        let Fs = -Fn * Math.min(mu, 9 * Math.abs(slip)) * Math.sign(slip);
+        // longitudinal: rolling resistance + brakes (mains), can't exceed what is left of the friction circle
+        const left = Math.sqrt(Math.max(0, (mu * Fn) ** 2 - Fs * Fs));
+        let Fl = -Math.sign(vF) * Math.min(left, Fn * (0.015 + (g.brake ? brakeIn * 0.6 : 0)));
+        if (Math.abs(vF) < 0.3) Fl = -Math.min(Math.abs(Fl), Math.abs(vF) * m / dt / 3) * Math.sign(vF);
+        if (Math.abs(vF) < 0.3) Fs = -Math.min(Math.abs(Fs), Math.abs(vS) * m / dt / 3) * Math.sign(vS);
+        const Ft = add(Fvec, add(scl(headW, Fl), scl(sideW, Fs)));
+        // apply force at the wheel: linear + torque
+        acc[0] += Ft[0] / m; acc[1] += Ft[1] / m; acc[2] += Ft[2] / m;
+        const tauW = cross(rWheel, Ft);
+        const tauB = worldToBody(s.q, tauW);
+        wdot[0] += tauB[0] / Ix; wdot[1] += tauB[1] / Iy; wdot[2] += tauB[2] / Iz;
+        // touchdown event per gear
+        if (!s.gearOn) s.gearOn = [false, false, false];
+        if (!s.gearOn[i]) {
+          s.gearOn[i] = true;
+          const sink = -s.vel[1];
+          if (!s.onGround && (s.airTime || 0) > 1) { s.touchdownSink = sink; s.touchdownPitch = Math.asin(Math.max(-1, Math.min(1, fwdW[1]))); s.touchdownSpeed = s.V; if (opts.onTouchdown) opts.onTouchdown(s); }
+          if (sink > AC.sinkCollapse) { s.gearCollapsed = true; if (opts.onGearCollapse) opts.onGearCollapse(s, g); }
+          else if (sink > AC.sinkDamage && !s.gearDamaged) { s.gearDamaged = true; if (opts.onGearDamage) opts.onGearDamage(s, g); }
+        }
+      } else if (s.gearOn) s.gearOn = [false, false, false];
+      if (s.gearOn) for (let i = 0; i < 3; i++) if (s.gearLoad[i] === 0) s.gearOn[i] = false;
+      // belly / tail / wingtip probes
+      const probe = (pB) => { const pW = add(s.pos, bodyToWorld(s.q, scl(pB, sc))); return pW[1] - ground(pW); };
+      s.tailClear = probe(AC.tailPoint); s.bellyClear = probe(AC.bellyPoint);
+      s.wingClear = Math.min(probe([-AC.b / 2 * Params.wingMul, -0.3, -1]), probe([AC.b / 2 * Params.wingMul, -0.3, -1]));
+      if (s.tailClear < 0 && s.agl < 6 * sc && !s.tailStruck) { s.tailStruck = true; if (opts.onTailstrike) opts.onTailstrike(s); }
+      if (s.tailClear < 0 && s.agl < 6 * sc) { // the tail bumper pushes back
+        const Fn = -s.tailClear * 4e5 * sc * sc; acc[1] += Fn / m; const tauB = worldToBody(s.q, cross(bodyToWorld(s.q, scl(AC.tailPoint, sc)), [0, Fn, 0])); wdot[0] += tauB[0] / Ix; wdot[2] += tauB[2] / Iz;
       }
+      s.onGround = anyContact;
+      s.airTime = anyContact ? 0 : (s.airTime || 0) + dt;
+      s.groundLoad = totalFn;
     };
   }
 
@@ -689,6 +740,14 @@ const canopy = new THREE.Mesh(new THREE.SphereGeometry(1.1, 12, 8, 0, Math.PI * 
 const nozzle = new THREE.Mesh(new THREE.CylinderGeometry(1.2, 1.4, 1.5, 12), matDark); nozzle.rotation.x = Math.PI / 2; nozzle.position.z = -7.5;
 const flame = new THREE.Mesh(new THREE.ConeGeometry(0.9, 5, 10), matFlame); flame.rotation.x = -Math.PI / 2; flame.position.z = -10.5;
 jet.add(fuse, nose, wing, tail, hstab, canopy, nozzle, flame);
+// landing gear meshes (positions mirror FDM.GEAR attach points)
+const gearGroup = new THREE.Group();
+const matStrut = new THREE.MeshPhongMaterial({ color: 0xc8ccd0, shininess: 90 }), matWheel = new THREE.MeshLambertMaterial({ color: 0x1c1c1c });
+const mkGear = (x, y, z, len, r) => { const g = new THREE.Group(); g.position.set(x, y, z); const st = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.1, len, 8), matStrut); st.position.y = -len / 2; const wh = new THREE.Mesh(new THREE.CylinderGeometry(r, r, 0.22, 14), matWheel); wh.rotation.z = Math.PI / 2; wh.position.y = -len; g.add(st, wh); return g; };
+const gearNose = mkGear(0, -0.9, 4.6, 1.0, 0.28), gearL = mkGear(-1.25, -0.6, -0.8, 1.3, 0.38), gearR = mkGear(1.25, -0.6, -0.8, 1.3, 0.38);
+gearGroup.add(gearNose, gearL, gearR); jet.add(gearGroup);
+const speedbrakeMesh = new THREE.Mesh(new THREE.BoxGeometry(1.6, 0.08, 1.2), matWing); speedbrakeMesh.position.set(0, 0.9, -5.2); jet.add(speedbrakeMesh);
+const flapL = new THREE.Mesh(new THREE.BoxGeometry(3.8, 0.08, 0.9), matWing); flapL.position.set(-3.2, -0.35, -3.9); const flapR = flapL.clone(); flapR.position.x = 3.2; jet.add(flapL, flapR);
 
 // cockpit interior — only shown from the pilot's seat
 const cockpit = new THREE.Group();
@@ -752,10 +811,14 @@ pilotBody.visible = false; scene.add(pilotBody);
 const fwd = new THREE.Vector3(), up = new THREE.Vector3(), tmpV = new THREE.Vector3();
 let fs = FDM.newState();
 const fctl = { pitch: 0, roll: 0, yaw: 0 };
+let gearAnim = 1;   // 1 = down & locked, 0 = up
 const ground = FDM.makeGround(terrainH, {
   brake: () => (keys.KeyB ? 1 : 0),
   steer: () => fctl.yaw,
-  onTouchdown: st => { if (st.touchdownSink > 3) flashFor(`Touchdown ${(st.touchdownSink * 196.85).toFixed(0)} ft/min`, 1500); },
+  onTouchdown: st => { const fpm = st.touchdownSink * 196.85; flashFor(fpm > 600 ? `Hard touchdown — ${fpm.toFixed(0)} ft/min` : `Touchdown ${fpm.toFixed(0)} ft/min`, 1800); snd.play("land"); },
+  onGearDamage: st => { flashFor("Gear damaged — it'll pull and the drag is up. Land gently next time.", 3000); snd.play("crash"); },
+  onGearCollapse: st => { flashFor("Gear collapsed", 2000); snd.play("crash"); },
+  onTailstrike: st => { flashFor("Tailstrike!", 1500); snd.play("land"); st.tailDamage = true; },
 });
 let fdmAcc = 0;
 const FDM_DT = 1 / 240;
@@ -788,6 +851,9 @@ function handleKey(code) {
   if (e.code === "KeyC") { if (pilot.active) pilot.cam = (pilot.cam + 1) % 2; else state.cam = (state.cam + 1) % 3; }
   if (e.code === "KeyR") respawn();
   if (e.code === "KeyX") eject();
+  if (e.code === "KeyG" && !pilot.active && state.alive) { if (fs.onGround && FDM.Params.gearDown) flashFor("Weight on wheels — gear stays down", 1200); else { FDM.Params.gearDown = !FDM.Params.gearDown; flashFor(FDM.Params.gearDown ? "Gear down" : "Gear up", 1000); snd.play("gear"); } }
+  if (e.code === "KeyZ" && !pilot.active) { FDM.Params.flap = FDM.Params.flap >= 1 ? 0 : FDM.Params.flap + 0.5; flashFor(["Flaps up", "Flaps half", "Flaps full"][Math.round(FDM.Params.flap * 2)], 1000); snd.play("flap"); }
+  if (e.code === "KeyV" && !pilot.active) { FDM.Params.speedbrake = FDM.Params.speedbrake ? 0 : 1; flashFor(FDM.Params.speedbrake ? "Speedbrake out" : "Speedbrake in", 900); snd.play("flap"); }
   if (e.code === "KeyG" && pilot.active && !pilot.caught) { pilot.jetpack = !pilot.jetpack; if (pilot.jetpack) { pilot.chute = false; pilot.grounded = false; } flashFor(pilot.jetpack ? "Jetpack on" : "Jetpack off", 1200); snd.play(pilot.jetpack ? "jetpackOn" : "click"); }
   if (e.code === "KeyF") fire();
   if (e.code === "KeyE") toggleCar();
@@ -910,7 +976,8 @@ document.getElementById("hangarReset").onclick = () => {
 
 function respawn() {
   pilot.active = false; pilot.jetpack = false; pilot.caught = false; pilot.car = null; chute.visible = lines.visible = false; clearMonsters();
-  fs = FDM.newState(); fs.pos = [0, FDM.AC.gearHeight * spec.size, -420]; fs.onGround = true; fdmAcc = 0;
+  fs = FDM.newState(); fs.pos = [0, (FDM.AC.gearHeight + 0.15) * spec.size, -420]; fs.onGround = true; fdmAcc = 0;
+  FDM.Params.gearDown = true; FDM.Params.flap = 0; FDM.Params.speedbrake = 0; gearAnim = 1;
   ctl.pitch = ctl.roll = ctl.yaw = 0;
   syncJetFromFdm();
   jet.visible = true;
@@ -1015,6 +1082,8 @@ const snd = (() => {
     jetpackOn: () => tone(200, 0.4, 0.2, "sawtooth", 800),
     caught: () => { tone(120, 1.2, 0.5, "sawtooth", 30); burst(1.0, 400, 60, 0.7); },
     click: () => tone(1200, 0.04, 0.1, "square"),
+    gear: () => { burst(1.4, 300, 120, 0.25); tone(90, 1.4, 0.12, "sawtooth", 70); },
+    flap: () => tone(140, 0.8, 0.1, "sawtooth", 120),
   };
   let stepT = 0;
   return {
@@ -1099,24 +1168,33 @@ function stepJet(dt) {
   if (steps === 24) fdmAcc = 0;
   syncJetFromFdm();
 
-  // crash rules (stage 2 adds gear damage instead of instant death)
+  // contact & damage rules
   const gh = terrainH(fs.pos[0], fs.pos[2]);
-  if (fs.pos[1] - gh < FDM.AC.gearHeight * spec.size + 0.1) {
-    const onRunway = Math.abs(fs.pos[0]) < 22 && Math.abs(fs.pos[2]) < 450;
-    const flatish = Math.hypot(fs.pos[0], fs.pos[2]) < 600 || gh > -5;
-    if (up.y < 0.6 || (fs.touchdownSink || 0) > 9 || (!onRunway && (!flatish || fs.V > 45))) crash();
-    fs.touchdownSink = 0;
+  const onAirfield = Math.hypot(fs.pos[0], fs.pos[2]) < 600;
+  if (fs.onGround) {
+    if (up.y < 0.6) crash("Cartwheel");
+    else if (fs.gearCollapsed && fs.V > 25) crash("Gear collapse");
+    else if (fs.wingClear < 0 && fs.V > 25) crash("Wing strike");
+    else if (gh < -3) crash("Ditched");
+    else if (!onAirfield) {
+      const slope = Math.hypot(terrainH(fs.pos[0] + 6, fs.pos[2]) - terrainH(fs.pos[0] - 6, fs.pos[2]), terrainH(fs.pos[0], fs.pos[2] + 6) - terrainH(fs.pos[0], fs.pos[2] - 6)) / 12;
+      if (fs.V > 35 && slope > 0.12) crash("Rough terrain");
+    }
   }
-  if (fs.pos[1] - gh < -2) crash();
+  if (fs.bellyClear < 0.05 && (!FDM.Params.gearDown || gearAnim < 0.9)) { if (fs.V > 35) crash("Belly landing"); else { fs.vel[0] *= 0.9; fs.vel[2] *= 0.9; fs.pos[1] = Math.max(fs.pos[1], gh + 1.45 * spec.size); fs.vel[1] = Math.max(fs.vel[1], 0); } }
+  if (fs.pos[1] - gh < -1) crash("Impact");
+  // gear/flap animation state
+  gearAnim += ((FDM.Params.gearDown ? 1 : 0) - gearAnim) * Math.min(1, dt / 1.6);
+  if (fs.gearDamaged) { FDM.Params.dragMul *= 1.12; }
   for (const t of allSolids()) if (t.position.distanceTo(jet.position) < 16 + t.scale.y / 2) crash();
 }
-function crash() {
+function crash(why) {
   if (!state.alive) return;
   state.alive = false;
   snd.play("crash");
   boom(jet.position.clone(), 40);
   jet.visible = false;
-  if (!pilot.active) flash("Crashed — press R");
+  if (!pilot.active) flash((why ? why + " — " : "Crashed — ") + "press R");
 }
 
 // ---------- pilot on foot / under canopy ----------
@@ -1408,6 +1486,9 @@ function hud(focus) {
   thrBar.style.width = state.throttle * 100 + "%";
   boostBar.style.width = (pilot.active ? pilot.boost : state.boost) * 100 + "%";
   ammoEl.textContent = state.missiles;
+  gearNose.rotation.x = (1 - gearAnim) * 1.5; gearL.rotation.z = (1 - gearAnim) * 1.5; gearR.rotation.z = -(1 - gearAnim) * 1.5;
+  gearGroup.visible = gearAnim > 0.02;
+  speedbrakeMesh.rotation.x = -FDM.Params.speedbrake * 0.9; flapL.rotation.x = flapR.rotation.x = FDM.Params.flap * 0.5;
   flame.scale.setScalar(0.2 + fs.rpm * (1 + fs.abLit * 1.8));
   matFlame.opacity = Math.min(0.95, fs.rpm * 0.35 + fs.abLit * 0.6);
   el("thr").style.opacity = el("ammo").style.opacity = el("reticle").style.opacity = pilot.active ? 0 : 1;
@@ -1415,7 +1496,7 @@ function hud(focus) {
   const ae = el("aero");
   if (!pilot.active) {
     ae.style.opacity = 1;
-    ae.innerHTML = `M ${fs.M.toFixed(2)}<br>α ${(fs.alpha * 57.3).toFixed(1)}°<br>G ${fs.nz.toFixed(1)}<br>${(fs.fuel).toFixed(0)} kg<br>${FDM.Params.fbw ? "FBW" : "DIRECT"}${fs.abLit > 0.5 ? " · AB" : ""}${fs.onGround && keys.KeyB ? " · BRK" : ""}`;
+    ae.innerHTML = `M ${fs.M.toFixed(2)}<br>α ${(fs.alpha * 57.3).toFixed(1)}°<br>G ${fs.nz.toFixed(1)}<br>${(fs.fuel).toFixed(0)} kg<br>${FDM.Params.fbw ? "FBW" : "DIRECT"}${fs.abLit > 0.5 ? " · AB" : ""}${fs.onGround && keys.KeyB ? " · BRK" : ""}<br>${gearAnim > 0.95 ? "GEAR DN" : gearAnim < 0.05 ? "gear up" : "GEAR ···"}${FDM.Params.flap ? ` · FLAP ${FDM.Params.flap >= 1 ? "FULL" : "½"}` : ""}${FDM.Params.speedbrake ? " · SB" : ""}${fs.gearDamaged ? " · GEAR DMG" : ""}`;
   } else ae.style.opacity = 0;
 }
 

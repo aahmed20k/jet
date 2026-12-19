@@ -108,10 +108,12 @@
     <tr><td>A / D</td><td>Roll</td></tr>
     <tr><td>Q / E</td><td>Yaw</td></tr>
     <tr><td>Shift / Ctrl</td><td>Throttle up / down</td></tr>
-    <tr><td>Space</td><td>Afterburner (hold, needs ≥90% throttle)</td></tr>
+    <tr><td>Space</td><td>Afterburner (hold, needs ≥90% throttle; lights after ~1 s)</td></tr>
     <tr><td>B</td><td>Wheel brakes</td></tr>
     <tr><td>G / Z / V</td><td>Gear · flaps · speedbrake (in the jet)</td></tr>
     <tr><td>N</td><td>Lights: off / nav+strobe / + landing light</td></tr>
+    <tr><td>O</td><td>Autopilot (alt · hdg · speed hold); [ ] ; ' , . nudge targets</td></tr>
+    <tr><td>P</td><td>Replay the last 30 s ([ ] to scrub)</td></tr>
     <tr><td>L</td><td>Toggle fly-by-wire / direct law</td></tr>
     <tr><td>I</td><td>Engine start / airborne relight</td></tr>
     <tr><td>K</td><td>Simulate battle damage (random system)</td></tr>
@@ -143,7 +145,6 @@
   <h2>Performance</h2>
   <label>Engine <input type="range" id="pEngine" min="0.4" max="3" step="0.05" value="1"><output>1.00</output></label>
   <label>Top speed <input type="range" id="pTop" min="0.5" max="3" step="0.05" value="1"><output>1.00</output></label>
-  <label>Boost power <input type="range" id="pBoost" min="1" max="4" step="0.1" value="2"><output>2.0</output></label>
   <label>Agility <input type="range" id="pAgility" min="0.3" max="2.5" step="0.05" value="1"><output>1.00</output></label>
   <h2>Pilot</h2>
   <label>Walk speed <input type="range" id="pWalk" min="3" max="30" step="0.5" value="6"><output>6.00</output></label>
@@ -159,6 +160,11 @@
   <label>Grip <input type="range" id="gGrip" min="0.3" max="2.5" step="0.05" value="1"><output>1.00</output></label>
   <label>Boost <input type="range" id="gBoost" min="1" max="4" step="0.1" value="1.8"><output>1.80</output></label>
   </div>
+  <h2>Simulation</h2>
+  <label>Realism <input type="range" id="eReal" min="0" max="1" step="0.05" value="1"><output>1.00</output></label>
+  <div style="font-size:12px;opacity:.7;margin:-4px 0 6px">0 = arcade: soft stall, no G-LOC, forgiving gear, no engine failures · 1 = full</div>
+  <details id="aeroTune" style="margin:8px 0"><summary style="cursor:pointer;color:#8ee6a8">Aero &amp; engine coefficients (mod the jet)</summary><div id="aeroFields"></div><button id="aeroReset" class="quiet" style="margin-top:8px">Reset coefficients</button></details>
+  <div id="perfLine" style="font-size:12px;opacity:.7"></div>
   <h2>Environment</h2>
   <label>Wind speed <input type="range" id="eWind" min="0" max="25" step="0.5" value="0"><output>0.00</output></label>
   <label>Wind from <input type="range" id="eDir" min="0" max="359" step="5" value="0"><output>0</output></label>
@@ -300,6 +306,7 @@ window.FDM = (() => {
     weather: 0,                     // 0 clear .. 1 storm (turbulence scale, stage 7 clouds)
     turbulence: 0.5,                // base turbulence intensity
     gSuit: true,
+    realism: 1,                     // 0 arcade .. 1 full
   };
 
   function mass(s) { return (AC.massEmpty + s.fuel) * Params.scale * Params.scale * Params.scale; }
@@ -316,7 +323,7 @@ window.FDM = (() => {
     const shear = Math.min(1, Math.pow(agl / 300, 0.16));
     const steady = scl(steadyFull, shear);
     const nearGround = Math.exp(-agl / 250);
-    const sigma = (0.6 + 2.2 * nearGround + 8.0 * Params.weather + 3.0 * (Params.cloudTurb || 0)) * Params.turbulence * (1 + Params.windSpeed / 10);
+    const sigma = (0.6 + 2.2 * nearGround + 8.0 * Params.weather + 3.0 * (Params.cloudTurb || 0)) * Params.turbulence * (0.3 + 0.7 * Params.realism) * (1 + Params.windSpeed / 10);
     // Dryden-like: first-order filters with length scale L ~ 200 m -> tau = L/V
     const V = Math.max(30, s.V || 60);
     const tau = 200 / V, k = Math.min(1, dt / tau);
@@ -388,7 +395,10 @@ window.FDM = (() => {
     const adeg = alpha * R2D;
     // leading-edge flaps schedule with alpha (F-16 style): delays the break a little
     const lef = Math.max(0, Math.min(1, (alpha * R2D - 8) / 12));
-    let CL = interpCL(adeg) * (1 + 0.05 * lef) + AC.CLq * qh + AC.CLde * effDe * s.de * 0.4 + Params.flap * 0.28;
+    const rl = Params.realism;
+    // arcade blends the stall break towards a gentle linear-ish curve that never really lets go
+    const clReal = interpCL(adeg), clSoft = Math.max(-1.6, Math.min(1.6, 3.6 * alpha)) * (Math.abs(adeg) > 30 ? Math.max(0.5, 1 - (Math.abs(adeg) - 30) / 60) : 1);
+    let CL = (clReal * rl + clSoft * (1 - rl)) * (1 + 0.05 * lef) + AC.CLq * qh + AC.CLde * effDe * s.de * 0.4 + Params.flap * 0.28;
     const CLclean = interpCL(adeg);
     const sa = Math.sin(alpha);
     // ground effect: induced drag drops and lift rises within a span of the ground
@@ -397,7 +407,7 @@ window.FDM = (() => {
     CL *= 1 + 0.15 * (1 - phi);
     s.groundEffect = 1 - phi;
     const CDi = AC.kInduced * phi * CL * CL;
-    const CD = (AC.CD0 + CDi + AC.CDalphaPS * sa * sa * Math.max(0, Math.abs(adeg) - 12) / 30 + waveCD(M) * (1 + 0.5 * Math.abs(alpha))
+    const CD = (AC.CD0 + CDi + AC.CDalphaPS * (0.4 + 0.6 * rl) * sa * sa * Math.max(0, Math.abs(adeg) - 12) / 30 + waveCD(M) * (1 + 0.5 * Math.abs(alpha))
       + Params.speedbrake * 0.04 + (Params.gearDown ? 0.02 : 0) + Params.flap * 0.03) * Params.dragMul;
     const CY = AC.CYb * beta + AC.CYdr * s.dr;
     // CG shift: as fuel burns CG moves forward -> more stable; also mass drops
@@ -406,7 +416,7 @@ window.FDM = (() => {
     const psFactor = Math.abs(adeg) > 30 ? 0.6 : 1;                    // elevator loses bite post-stall
     // airframe damage: bent wing -> roll bias, less control power
     const dmg = s.airframeDamage || 0;
-    const Cm = AC.Cm0 + Cma * alpha + AC.Cmq * qh + AC.Cmde * cm * (1 - 0.35 * dmg) * effDe * psFactor * s.de - 0.09 * Params.flap + 0.02 * Params.speedbrake - 0.01 * (1 - phi) - 0.3 * Math.abs(alpha) * Math.sign(alpha) * Math.max(0, Math.abs(adeg) - 35) / 30;
+    const Cm = AC.Cm0 + Cma * alpha + AC.Cmq * qh + AC.Cmde * cm * (1 - 0.35 * dmg) * effDe * psFactor * s.de - 0.09 * Params.flap + 0.02 * Params.speedbrake - 0.01 * (1 - phi) - 0.3 * rl * Math.abs(alpha) * Math.sign(alpha) * Math.max(0, Math.abs(adeg) - 35) / 30;
     const Cl = AC.Clb * beta + AC.Clp * ph + AC.Clr * rh + AC.Clda * cm * (1 - 0.4 * dmg) * effDa * s.da + AC.Cldr * effDr * s.dr + 0.012 * dmg * (s.damageSide || 1) + s.gustRoll * 0.02 + (sd.rollBias || 0);
     const Cn = AC.Cnb * beta + AC.Cnr * rh + AC.Cnp * ph + AC.Cnda * s.da + AC.Cndr * effDr * s.dr + (sd.yawBias || 0);
 
@@ -444,11 +454,11 @@ window.FDM = (() => {
     if (s.fuel <= 0 && s.engState === "run") { s.engState = "out"; ev("flameout-fuel"); }
     if (s.engState === "run") {
       // compressor stall: slamming the throttle at high alpha/beta, or deep post-stall airflow with lots of power
-      const air = !s.onGround && s.qbar > 1500;
+      const air = !s.onGround && s.qbar > 1500 && Params.realism > 0.5;
       const risk = air ? (Math.abs(thrRate) > 1.2 && (adeg > 24 || bdeg > 14) ? 1 : 0) + (adeg > 34 && s.throttle > 0.7 && s.qbar > 2000 ? dt * 1.2 : 0) + (bdeg > 25 && s.throttle > 0.8 ? dt * 0.8 : 0) : 0;
       if (risk >= 1 || (risk > 0 && Math.random() < risk)) { s.engState = "stall"; s.stallT = 0; ev("compressor-stall"); }
       // flameout above the ceiling when slow (thin air can't hold the flame)
-      if (s.pos[1] > ENG.ceilingAlt && M < 0.6) { s.engState = "out"; ev("flameout-altitude"); }
+      if (s.pos[1] > ENG.ceilingAlt && M < 0.6 && Params.realism > 0.5) { s.engState = "out"; ev("flameout-altitude"); }
     }
     let cmd;
     if (s.engState === "run") {
@@ -517,8 +527,8 @@ window.FDM = (() => {
     // over-G: structural tracking (limit 9, warning above 9.5, permanent damage above 11, break-up above 13.5)
     s.maxG = Math.max(s.maxG || 1, s.nz);
     s.overG = s.nz > 9.5 || s.nz < -3.5;
-    if (s.nz > 11 || s.nz < -4.5) { const over = Math.max(s.nz - 11, -4.5 - s.nz); s.airframeDamage = Math.min(1, (s.airframeDamage || 0) + over * dt * 0.35); s.damageSide = s.damageSide || (s.w[2] > 0 ? 1 : -1); }
-    if (s.nz > 13.5 || s.nz < -6) s.breakup = true;
+    if (Params.realism > 0.5 && (s.nz > 11 || s.nz < -4.5)) { const over = Math.max(s.nz - 11, -4.5 - s.nz); s.airframeDamage = Math.min(1, (s.airframeDamage || 0) + over * dt * 0.35); s.damageSide = s.damageSide || (s.w[2] > 0 ? 1 : -1); }
+    if (Params.realism > 0.5 && (s.nz > 13.5 || s.nz < -6)) s.breakup = true;
     // gravity
     let acc = add(scl(Fw, 1 / m), [0, -G0, 0]);
     // angular: I w' = tau - w x (I w)
@@ -620,8 +630,9 @@ window.FDM = (() => {
           s.gearOn[i] = true;
           const sink = -s.vel[1];
           if (!s.onGround && (s.airTime || 0) > 1) { s.touchdownSink = sink; s.touchdownPitch = Math.asin(Math.max(-1, Math.min(1, fwdW[1]))); s.touchdownSpeed = s.V; if (opts.onTouchdown) opts.onTouchdown(s); }
-          if (sink > AC.sinkCollapse) { s.gearCollapsed = true; if (opts.onGearCollapse) opts.onGearCollapse(s, g); }
-          else if (sink > AC.sinkDamage && !s.gearDamaged) { s.gearDamaged = true; if (opts.onGearDamage) opts.onGearDamage(s, g); }
+          const lenient = 1 + (1 - Params.realism) * 2;
+          if (sink > AC.sinkCollapse * lenient) { s.gearCollapsed = true; if (opts.onGearCollapse) opts.onGearCollapse(s, g); }
+          else if (sink > AC.sinkDamage * lenient && !s.gearDamaged) { s.gearDamaged = true; if (opts.onGearDamage) opts.onGearDamage(s, g); }
         }
       } else if (s.gearOn) s.gearOn = [false, false, false];
       if (s.gearOn) for (let i = 0; i < 3; i++) if (s.gearLoad[i] === 0) s.gearOn[i] = false;
@@ -1233,6 +1244,120 @@ function updateEffects(dt) {
   for (const sp of [navL, navR, navTail, strobeTop, strobeBelly, landingGlow]) sp.material.opacity = state.cam === 0 ? 0.35 : 1;
 }
 
+
+// ---------- replay (last 30 s), autopilot, landing helper / ILS, windsocks, auto quality ----------
+const REPLAY_HZ = 30, REPLAY_N = 30 * REPLAY_HZ;
+const replayBuf = []; let replayAcc = 0;
+const replay = { on: false, t: 0, idx: 0 };
+function recordReplay(dt) {
+  replayAcc += dt; if (replayAcc < 1 / REPLAY_HZ) return; replayAcc = 0;
+  replayBuf.push({ p: fs.pos.slice(), q: fs.q.slice(), de: fs.de, da: fs.da, dr: fs.dr, rpm: fs.rpm, ab: fs.abLit, gear: gearAnim, flap: FDM.Params.flap, sb: FDM.Params.speedbrake, V: fs.V, alt: fs.pos[1], nz: fs.nz, alive: state.alive });
+  if (replayBuf.length > REPLAY_N) replayBuf.shift();
+}
+function toggleReplay() {
+  if (!replay.on) { if (replayBuf.length < 10) { flashFor("Nothing to replay yet", 1000); return; } replay.on = true; replay.t = 0; replay.live = { p: fs.pos.slice(), q: fs.q.slice() }; replay.cam = state.cam; state.cam = 2; flashFor("REPLAY — last " + (replayBuf.length / REPLAY_HZ).toFixed(0) + " s. P to return, [ ] to scrub", 2500); }
+  else { replay.on = false; state.cam = replay.cam; fs.pos = replay.live.p; fs.q = replay.live.q; syncJetFromFdm(); flashFor("Live", 800); }
+}
+function stepReplay(dt) {
+  if (keys.BracketLeft) replay.t -= dt * 6; if (keys.BracketRight) replay.t += dt * 6;
+  replay.t += dt;
+  const dur = replayBuf.length / REPLAY_HZ;
+  if (replay.t >= dur) replay.t = 0; if (replay.t < 0) replay.t = dur - 0.01;
+  const i = Math.min(replayBuf.length - 1, Math.floor(replay.t * REPLAY_HZ));
+  const f = replayBuf[i];
+  jet.position.set(f.p[0], f.p[1], f.p[2]); jet.quaternion.set(f.q[0], f.q[1], f.q[2], f.q[3]); jet.updateMatrixWorld(true);
+  fwd.set(0, 0, 1).applyQuaternion(jet.quaternion); up.set(0, 1, 0).applyQuaternion(jet.quaternion);
+  jet.visible = f.alive; flame.scale.setScalar(0.2 + f.rpm * (1 + f.ab * 1.8)); matFlame.opacity = Math.min(0.95, f.rpm * 0.35 + f.ab * 0.6);
+  gearNose.rotation.x = (1 - f.gear) * 1.5; gearL.rotation.z = (1 - f.gear) * 1.5; gearR.rotation.z = -(1 - f.gear) * 1.5; gearGroup.visible = f.gear > 0.02;
+  replay.frame = f; replay.dur = dur;
+}
+
+// autopilot: altitude, heading and speed hold through the FBW (so it respects the same limits the pilot has)
+const ap = { on: false, alt: 0, hdg: 0, spd: 0, iVs: 0, iThr: 0 };
+function toggleAutopilot() {
+  if (!FDM.Params.fbw) { flashFor("Autopilot needs the fly-by-wire law (L)", 1500); return; }
+  ap.on = !ap.on;
+  if (ap.on) { ap.alt = fs.pos[1]; ap.hdg = (Math.atan2(fwd.x, fwd.z) * 180 / Math.PI + 360) % 360; ap.spd = fs.V; ap.iVs = ap.iThr = 0; flashFor(`Autopilot: ${Math.round(ap.alt * 3.281)} ft · ${String(Math.round(ap.hdg)).padStart(3, "0")}° · ${Math.round(ap.spd * 1.944)} kt   ([ ] alt, ; ' hdg, , . speed)`, 3000); }
+  else flashFor("Autopilot off", 800);
+}
+function stepAutopilot(dt) {
+  if (keys.BracketLeft) ap.alt -= 150 * dt; if (keys.BracketRight) ap.alt += 150 * dt;
+  if (keys.Semicolon) ap.hdg = (ap.hdg - 20 * dt + 360) % 360; if (keys.Quote) ap.hdg = (ap.hdg + 20 * dt) % 360;
+  if (keys.Comma) ap.spd = Math.max(70, ap.spd - 10 * dt); if (keys.Period) ap.spd = Math.min(600, ap.spd + 10 * dt);
+  // altitude -> vertical speed -> G command
+  const vsCmd = Math.max(-25, Math.min(25, (ap.alt - fs.pos[1]) * 0.25));
+  const vsErr = vsCmd - fs.vel[1];
+  ap.iVs = Math.max(-0.3, Math.min(0.3, ap.iVs + vsErr * dt * 0.01));
+  const bank = Math.atan2(new THREE.Vector3(1, 0, 0).applyQuaternion(jet.quaternion).y, up.y);     // + = left wing up? (right wing y)
+  const pitch = Math.max(-0.5, Math.min(0.5, vsErr * 0.03 + ap.iVs + (1 / Math.max(0.5, Math.cos(bank)) - 1) * 0.12));
+  // heading -> bank -> roll-rate command
+  const hdg = (Math.atan2(fwd.x, fwd.z) * 180 / Math.PI + 360) % 360;
+  let hErr = ((ap.hdg - hdg + 540) % 360) - 180;
+  const bankTgt = Math.max(-35, Math.min(35, hErr * 1.6)) * Math.PI / 180;    // positive = right bank
+  const bankNow = -bank;   // right wing down => right.y < 0 => bank positive
+  const p = -fs.w[2];
+  const roll = Math.max(-0.5, Math.min(0.5, (bankTgt - bankNow) * 1.2 - p * 0.25));
+  // speed -> throttle (mil only)
+  const vErr = ap.spd - fs.V;
+  ap.iThr = Math.max(-0.4, Math.min(0.5, ap.iThr + vErr * dt * 0.004));
+  state.throttle = Math.max(0.05, Math.min(1, 0.5 + vErr * 0.03 + ap.iThr));
+  return { pitch, roll };
+}
+
+// landing helper & ILS: runway centreline x = 0, thresholds at z = ±450, approaches from either end
+function ilsData() {
+  const fromSouth = fs.vel[2] >= 0;                     // flying toward +z lands on the runway heading 000
+  const thrZ = fromSouth ? -450 : 450, aimZ = fromSouth ? -300 : 300, dir = fromSouth ? 1 : -1;
+  const along = (aimZ - fs.pos[2]) * dir;               // distance to the aim point along the runway axis (+ = before it)
+  const gsAlt = Math.max(0, along * Math.tan(3 * Math.PI / 180)) + FDM.AC.gearHeight * spec.size;
+  const gsDev = (fs.pos[1] - gsAlt);                    // + above glideslope (m)
+  const locDev = -fs.pos[0] * dir;                      // + = runway is to the right
+  const gsDots = Math.max(-2.5, Math.min(2.5, Math.atan2(-gsDev, Math.max(200, along)) * 180 / Math.PI / 0.35));   // 0.35° per dot
+  const locDots = Math.max(-2.5, Math.min(2.5, Math.atan2(locDev, Math.max(200, along + 500)) * 180 / Math.PI / 1.0));
+  return { along, gsDev, locDev, gsDots, locDots, dir, aimZ, valid: along > -200 && along < 12000 && Math.abs(fs.pos[0]) < 3000 };
+}
+
+// windsocks: cones that swing with the wind and droop when it's light
+const sockMat = new THREE.MeshLambertMaterial({ color: 0xff7a1a, side: THREE.DoubleSide });
+function makeWindsock(x, z) {
+  const g = new THREE.Group(); g.position.set(x, 0, z);
+  const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.08, 5, 8), matFrame); pole.position.y = 2.5;
+  const pivot = new THREE.Group(); pivot.position.y = 5;
+  const sock = new THREE.Mesh(new THREE.ConeGeometry(0.4, 3, 10, 1, true), sockMat); sock.rotation.x = Math.PI / 2; sock.position.z = -1.5;
+  pivot.add(sock); g.add(pole, pivot); g.userData.pivot = pivot; g.userData.sock = sock; scene.add(g); return g;
+}
+const windsocks = [makeWindsock(-45, -380), makeWindsock(45, 380)];
+function updateWindsocks() {
+  const dir = FDM.Params.windDirDeg * Math.PI / 180, spd = FDM.Params.windSpeed;
+  for (const w of windsocks) {
+    // sock streams downwind: wind FROM dir means it points toward dir + 180
+    w.userData.pivot.rotation.y = -dir;
+    w.userData.pivot.rotation.x = -(Math.PI / 2) * (1 - Math.min(1, spd / 8));   // droops when calm
+    const flutter = Math.sin(performance.now() / 120 + w.position.x) * 0.05 * Math.min(1, spd / 5);
+    w.userData.pivot.rotation.z = flutter;
+  }
+}
+
+// auto quality: watch frame time, step pixel ratio / shadows / far tier down or up
+const quality = { level: 2, acc: 0, n: 0, hold: 0 };
+function updateQuality(frameMs) {
+  quality.acc += frameMs; quality.n++;
+  if (quality.n < 60) return;
+  const avg = quality.acc / quality.n; quality.acc = 0; quality.n = 0; quality.hold = Math.max(0, quality.hold - 1);
+  if (avg > 24 && quality.level > 0 && !quality.hold) { quality.level--; quality.hold = 4; applyQuality(); }
+  else if (avg < 11 && quality.level < 2 && !quality.hold) { quality.level++; quality.hold = 6; applyQuality(); }
+  quality.lastAvg = avg;
+}
+function applyQuality() {
+  const L = quality.level;
+  renderer.setPixelRatio(Math.min(devicePixelRatio, L === 2 ? 2 : L === 1 ? 1.25 : 0.85));
+  renderer.shadowMap.enabled = L >= 1; sun.castShadow = L >= 1;
+  scene.traverse(o => { if (o.material && o.material.needsUpdate !== undefined) o.material.needsUpdate = true; });
+  mirrorRT.setSize(L === 2 ? 768 : 384, L === 2 ? 192 : 96);
+  cloudBase.visible = cloudTop.visible = L >= 1 || FDM.Params.weather > 0.3;
+  quality.farBudget = L === 2 ? 3 : 2;
+}
+
 // ---------- state & input ----------
 const fwd = new THREE.Vector3(), up = new THREE.Vector3(), tmpV = new THREE.Vector3();
 let fs = FDM.newState();
@@ -1275,6 +1400,7 @@ function flashFor(t, ms) { flash(t); clearTimeout(flashTimer); flashTimer = setT
 
 function handleKey(code) {
   if (code === "Tab") { toggleHangar(); return; }
+  if (replay.on && code !== "KeyP" && code !== "KeyC") return;
   if (state.paused) return;
   const e = { code };
   if (e.code === "KeyC") { if (pilot.active) pilot.cam = (pilot.cam + 1) % 2; else { state.cam = (state.cam + 1) % 4; if (state.cam === 3) { towerPos.set(jet.position.x + 350, Math.max(-6, terrainH(jet.position.x + 350, jet.position.z)) + 25, jet.position.z + 120); } } }
@@ -1290,6 +1416,8 @@ function handleKey(code) {
   if (e.code === "KeyI" && !pilot.active && state.alive) { if (FDM.engineStart(fs)) flashFor(fs.onGround ? "Starter engaged" : "Relight attempt — needs windmilling rpm (≥ 200 kt) and below 36,000 ft", 2000); }
   if (e.code === "KeyK" && !pilot.active && state.alive) { const hits = FDM.applyDamage(fs, 1); flashFor("Battle damage: " + hits.join(", "), 2500); snd.play("hitTaken"); }
   if (e.code === "KeyN" && !pilot.active) { lightsMode = (lightsMode + 1) % 3; flashFor(["Lights off", "Nav + strobe", "Nav + strobe + landing light"][lightsMode], 1000); }
+  if (e.code === "KeyP" && !pilot.active) toggleReplay();
+  if (e.code === "KeyO" && !pilot.active && state.alive && !fs.onGround) toggleAutopilot();
   if (e.code === "KeyL") { FDM.Params.fbw = !FDM.Params.fbw; flashFor(FDM.Params.fbw ? "Fly-by-wire: normal law" : "Direct law — raw surfaces, no limits", 1500); }
   if (e.code === "KeyH") { help.style.display = ""; state.paused = true; (document.exitPointerLock && document.exitPointerLock()); }
 }
@@ -1395,14 +1523,29 @@ function toggleHangar() {
   if (open) (document.exitPointerLock && document.exitPointerLock()); else if (!touchMode.on) (renderer.domElement.requestPointerLock && renderer.domElement.requestPointerLock());
 }
 document.getElementById("hangarClose").onclick = toggleHangar;
-const fields = { cBody: "body", cWing: "wing", cCanopy: "canopy", cFlame: "flame", pSize: "size", pWing: "wingspan", pEngine: "engine", pTop: "top", pBoost: "boost", pAgility: "agility", pWalk: "walk", pRun: "run", pFly: "fly", pMon: "monster", pPack: "pack" };
+const fields = { cBody: "body", cWing: "wing", cCanopy: "canopy", cFlame: "flame", pSize: "size", pWing: "wingspan", pEngine: "engine", pTop: "top", pAgility: "agility", pWalk: "walk", pRun: "run", pFly: "fly", pMon: "monster", pPack: "pack" };
 for (const [id, key] of Object.entries(fields)) {
   const inp = document.getElementById(id);
   const out = inp.nextElementSibling;
   const sync = () => { spec[key] = inp.type === "range" ? +inp.value : inp.value; if (out && inp.type === "range") out.value = (+inp.value).toFixed(2); applySpec(); };
   inp.addEventListener("input", sync);
 }
-const envFields = { eWind: "windSpeed", eDir: "windDirDeg", eTurb: "turbulence", eWx: "weather", eSuit: "gSuit" };
+const envFields = { eWind: "windSpeed", eDir: "windDirDeg", eTurb: "turbulence", eWx: "weather", eSuit: "gSuit", eReal: "realism" };
+// aero/engine coefficient panel: every numeric entry of FDM.AC gets a field
+const AC0 = JSON.parse(JSON.stringify(FDM.AC));
+{
+  const box = document.getElementById("aeroFields");
+  const keys = ["massEmpty", "fuelMax", "S", "b", "c", "CD0", "kInduced", "CDalphaPS", "CYb", "Cm0", "Cma", "Cmq", "Cmde", "Clb", "Clp", "Clr", "Clda", "Cldr", "Cnb", "Cnr", "Cnp", "Cnda", "Cndr", "thrustDry", "thrustAB", "lapseExp", "sfcDry", "sfcAB", "cgShiftFuel", "alphaLimit", "gMax", "gMin", "rollRateMax", "Ipitch", "Iyaw", "Iroll"];
+  for (const k of keys) {
+    const v = FDM.AC[k]; if (typeof v !== "number") continue;
+    const lab = document.createElement("label"); lab.innerHTML = `<span>${k}</span><input type="number" data-k="${k}" step="${Math.abs(v) >= 1000 ? 100 : Math.abs(v) >= 10 ? 1 : Math.abs(v) >= 1 ? 0.05 : 0.005}" value="${+v.toFixed(5)}" style="width:100%;background:#0d1419;color:#e8f2ec;border:1px solid #30404a;border-radius:3px;padding:2px 4px"><output></output>`;
+    box.appendChild(lab);
+    lab.querySelector("input").addEventListener("input", e => { const n = +e.target.value; if (isFinite(n)) FDM.AC[k] = n; });
+  }
+  const w = document.createElement("label"); w.innerHTML = `<span>waveCD.peak</span><input type="number" step="0.002" value="${FDM.AC.waveCD.peak}" style="width:100%;background:#0d1419;color:#e8f2ec;border:1px solid #30404a;border-radius:3px;padding:2px 4px"><output></output>`; box.appendChild(w);
+  w.querySelector("input").addEventListener("input", e => { FDM.AC.waveCD.peak = +e.target.value; });
+  document.getElementById("aeroReset").onclick = () => { Object.assign(FDM.AC, JSON.parse(JSON.stringify(AC0))); for (const inp of box.querySelectorAll("input[data-k]")) inp.value = +FDM.AC[inp.dataset.k].toFixed(5); w.querySelector("input").value = FDM.AC.waveCD.peak; };
+}
 for (const [id, key] of Object.entries(envFields)) {
   const inp = document.getElementById(id), out = inp.nextElementSibling;
   inp.addEventListener("input", () => { FDM.Params[key] = inp.type === "checkbox" ? inp.checked : +inp.value; if (out && inp.type === "range") out.value = (+inp.value).toFixed(id === "eDir" ? 0 : 2); });
@@ -1649,11 +1792,12 @@ function stepJet(dt) {
   state.boost = fs.fuel / FDM.AC.fuelMax;
 
   // pilot physiology: a blacked-out pilot lets go of the stick
-  if (piloted) { const wasGloc = phys.gloc; FDM.stepPhys(phys, fs.nz, dt, FDM.Params.gSuit); if (phys.gloc && !wasGloc) { flashFor("G-LOC", 2500); snd.play("gloc"); } }
+  if (piloted && FDM.Params.realism > 0.3) { const wasGloc = phys.gloc; FDM.stepPhys(phys, fs.nz, dt, FDM.Params.gSuit); if (phys.gloc && !wasGloc) { flashFor("G-LOC", 2500); snd.play("gloc"); } }
   const awake = !phys.gloc && phys.vision > 0.02;
   const clamp1 = v => Math.max(-1, Math.min(1, v));
-  const pitchIn = piloted && awake ? clamp1(((keys.KeyW || keys.ArrowUp) ? 1 : 0) - ((keys.KeyS || keys.ArrowDown) ? 1 : 0) + pad.y) : 0;
-  const rollIn = piloted && awake ? clamp1(((keys.KeyA || keys.ArrowLeft) ? 1 : 0) - ((keys.KeyD || keys.ArrowRight) ? 1 : 0) - pad.x) : 0;
+  let pitchIn = piloted && awake ? clamp1(((keys.KeyW || keys.ArrowUp) ? 1 : 0) - ((keys.KeyS || keys.ArrowDown) ? 1 : 0) + pad.y) : 0;
+  let rollIn = piloted && awake ? clamp1(((keys.KeyA || keys.ArrowLeft) ? 1 : 0) - ((keys.KeyD || keys.ArrowRight) ? 1 : 0) - pad.x) : 0;
+  if (ap.on && piloted) { if (pitchIn || rollIn || fs.onGround || !FDM.Params.fbw) { ap.on = false; flashFor("Autopilot off", 800); } else { const a = stepAutopilot(dt); pitchIn = a.pitch; rollIn = -a.roll; } }
   const yawIn = piloted && awake ? (keys.KeyQ ? 1 : 0) - (keys.KeyE ? 1 : 0) : 0;
   // stick shaping: keyboard is on/off, so ease into full deflection
   const k = 1 - Math.pow(0.004, dt);
@@ -2034,6 +2178,11 @@ function drawHud() {
   if (hudc.width !== Math.floor(innerWidth * dpr) || hudc.height !== Math.floor(innerHeight * dpr)) { hudc.width = Math.floor(innerWidth * dpr); hudc.height = Math.floor(innerHeight * dpr); }
   const W = hudc.width, H = hudc.height, g = hctx;
   g.clearRect(0, 0, W, H);
+  if (replay.on && replay.frame) {
+    const f = replay.frame; g.save(); g.fillStyle = HUD_COL; g.font = `bold ${Math.round(16 * dpr)}px "Helvetica Neue", Arial, sans-serif`; g.textAlign = "center"; g.textBaseline = "middle";
+    g.fillText(`REPLAY  ${replay.t.toFixed(1)} / ${replay.dur.toFixed(0)} s   ${Math.round(f.V * 1.944)} kt  ${Math.round(f.alt * 3.281)} ft  ${f.nz.toFixed(1)} g`, W / 2, H - 40 * dpr);
+    g.fillRect(W * 0.2, H - 24 * dpr, W * 0.6 * (replay.t / replay.dur), 3 * dpr); g.restore(); return;
+  }
   if (pilot.active || !state.alive || state.paused) return;
   const external = state.cam !== 0;
   g.save();
@@ -2082,6 +2231,30 @@ function drawHud() {
       const ac = _a[1] + ((fs.alpha * 57.3) - 13) / 4 * bh / 2;
       g.beginPath(); g.moveTo(bx - 7 * dpr, Math.max(_a[1] - bh, Math.min(_a[1] + bh, ac))); g.lineTo(bx - 1 * dpr, Math.max(_a[1] - bh, Math.min(_a[1] + bh, ac)) - 4 * dpr); g.lineTo(bx - 1 * dpr, Math.max(_a[1] - bh, Math.min(_a[1] + bh, ac)) + 4 * dpr); g.closePath(); g.fill();
       g.setLineDash([]);
+    }
+    // --- landing helper: conformal approach path boxes on a 3° glidepath to the aim point, plus ILS needles ---
+    if (FDM.Params.gearDown && !fs.onGround) {
+      const ils = ilsData();
+      if (ils.valid) {
+        g.save(); g.setLineDash([]);
+        for (let d = 400; d <= 3600; d += 400) {
+          const pz = ils.aimZ - ils.dir * d, py = d * Math.tan(3 * Math.PI / 180) + 2, px = 0;
+          const rel = _d2.set(px - fs.pos[0], py - fs.pos[1], pz - fs.pos[2]); const dist = rel.length(); rel.normalize();
+          if (hudProject(rel, _b)) { const sz = Math.max(6, 900 / Math.max(50, dist)) * dpr; g.globalAlpha = 0.6; g.strokeRect(_b[0] - sz, _b[1] - sz * 0.35, sz * 2, sz * 0.7); g.globalAlpha = 1; }
+        }
+        // runway aim point marker
+        const rel = _d2.set(-fs.pos[0], 0 - fs.pos[1], ils.aimZ - fs.pos[2]).normalize();
+        if (hudProject(rel, _b)) { g.beginPath(); g.moveTo(_b[0] - 8 * dpr, _b[1]); g.lineTo(_b[0] + 8 * dpr, _b[1]); g.moveTo(_b[0], _b[1] - 8 * dpr); g.lineTo(_b[0], _b[1] + 8 * dpr); g.stroke(); }
+        g.restore();
+        // ILS: glideslope dots right of the FPM column, localizer dots under the heading tape
+        const gx = cx + hw * 0.55, gy = cy;
+        g.beginPath(); for (let i = -2; i <= 2; i++) if (i) { g.moveTo(gx + 4 * dpr, gy + i * 14 * dpr); g.arc(gx, gy + i * 14 * dpr, 3 * dpr, 0, Math.PI * 2); } g.stroke();
+        g.beginPath(); g.moveTo(gx - 10 * dpr, gy - ils.gsDots * 14 * dpr); g.lineTo(gx + 10 * dpr, gy - ils.gsDots * 14 * dpr); g.lineWidth = 3 * dpr; g.stroke(); g.lineWidth = Math.max(1, 1.6 * dpr);
+        const lx = cx, ly = cy + hh * 0.75;
+        g.beginPath(); for (let i = -2; i <= 2; i++) if (i) { g.moveTo(lx + i * 16 * dpr + 3 * dpr, ly); g.arc(lx + i * 16 * dpr, ly, 3 * dpr, 0, Math.PI * 2); } g.stroke();
+        g.beginPath(); g.moveTo(lx + ils.locDots * 16 * dpr, ly - 10 * dpr); g.lineTo(lx + ils.locDots * 16 * dpr, ly + 10 * dpr); g.lineWidth = 3 * dpr; g.stroke(); g.lineWidth = Math.max(1, 1.6 * dpr);
+        g.textAlign = "center"; g.fillText(`ILS  ${(ils.along / 1852).toFixed(1)} nm  ${ils.gsDev > 15 ? "HIGH" : ils.gsDev < -15 ? "LOW" : "ON GS"}`, lx, ly + 24 * dpr);
+      }
     }
     // boresight / gun cross
     g.beginPath(); g.moveTo(cx - 10 * dpr, cy); g.lineTo(cx - 3 * dpr, cy); g.moveTo(cx + 3 * dpr, cy); g.lineTo(cx + 10 * dpr, cy); g.moveTo(cx, cy - 10 * dpr); g.lineTo(cx, cy - 3 * dpr); g.moveTo(cx, cy + 3 * dpr); g.lineTo(cx, cy + 10 * dpr); g.stroke();
@@ -2136,6 +2309,8 @@ function drawHud() {
   g.fillText(`${vs >= 0 ? "+" : ""}${Math.round(vs / 10) * 10}`, cx + hw + 16 * dpr, cy + hh * 0.62);
   if (agl < 5000) g.fillText(`R ${Math.max(0, Math.round(agl))}`, cx + hw + 16 * dpr, cy + hh * 0.62 + 18 * dpr);
   g.fillText(`${Math.round(fs.fuel)} kg`, cx + hw + 16 * dpr, cy + hh * 0.62 + 36 * dpr);
+  g.fillText(`WIND ${Math.round(FDM.Params.windSpeed * 1.944)}/${String(Math.round(FDM.Params.windDirDeg)).padStart(3, "0")}`, cx + hw + 16 * dpr, cy + hh * 0.62 + 54 * dpr);
+  if (ap.on) g.fillText(`AP ${Math.round(ap.alt * 3.281)} ${String(Math.round(ap.hdg)).padStart(3, "0")} ${Math.round(ap.spd * 1.944)}`, cx + hw + 16 * dpr, cy + hh * 0.62 + 72 * dpr);
   // status line
   g.textAlign = "center";
   const status = [FDM.Params.fbw ? "FBW" : "DIRECT", gearAnim > 0.95 ? "GEAR" : gearAnim > 0.05 ? "GEAR···" : "", FDM.Params.flap ? (FDM.Params.flap >= 1 ? "FLAP" : "FLAP½") : "", FDM.Params.speedbrake ? "SB" : "", fs.abLit > 0.5 ? "AB" : "", fs.onGround && keys.KeyB ? "BRK" : ""].filter(Boolean).join("  ");
@@ -2205,8 +2380,10 @@ function hud(focus) {
 let last = performance.now(), frameNo = 0;
 function loop(now) {
   const dt = Math.min(0.05, (now - last) / 1000); last = now;
-  if (!state.paused) {
+  if (replay.on) { stepReplay(dt); }
+  else if (!state.paused) {
     stepJet(dt);
+    if (!pilot.active && state.alive) recordReplay(dt);
     if (pilot.active) stepPilot(dt);
     fireCd -= dt;
     for (let i = missiles.length - 1; i >= 0; i--) {
@@ -2225,8 +2402,9 @@ function loop(now) {
       if (k >= 1) { scene.remove(b); booms.splice(i, 1); }
     }
   } else if (!pilot.active) { stepJet(0); }
+  updateWindsocks();
   const focus = updateCamera(dt);
-  updateChunks(focus.x, focus.z); updateFarChunks(focus.x, focus.z, 3);
+  updateChunks(focus.x, focus.z); updateFarChunks(focus.x, focus.z, quality.farBudget || 3);
   water.position.x = focus.x; water.position.z = focus.z;
   curveUniform.uCam.value.copy(camera.position);
   updateAtmosphere(camera.position, camera.position.y);
@@ -2246,6 +2424,8 @@ function loop(now) {
   }
   renderer.render(scene, camera);
   drawHud();
+  const frameMs = performance.now() - now; updateQuality(frameMs);
+  if ((frameNo & 31) === 0) document.getElementById("perfLine").textContent = `Frame ${(quality.lastAvg || frameMs).toFixed(1)} ms · quality ${["low", "medium", "high"][quality.level]} · pixel ratio ${renderer.getPixelRatio().toFixed(2)} · tiles ${chunks.size}+${farChunks.size}`;
   requestAnimationFrame(loop);
 }
 requestAnimationFrame(loop);

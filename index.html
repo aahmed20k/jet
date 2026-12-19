@@ -111,6 +111,7 @@
     <tr><td>Space</td><td>Afterburner (hold, needs ≥90% throttle)</td></tr>
     <tr><td>B</td><td>Wheel brakes</td></tr>
     <tr><td>G / Z / V</td><td>Gear · flaps · speedbrake (in the jet)</td></tr>
+    <tr><td>N</td><td>Lights: off / nav+strobe / + landing light</td></tr>
     <tr><td>L</td><td>Toggle fly-by-wire / direct law</td></tr>
     <tr><td>I</td><td>Engine start / airborne relight</td></tr>
     <tr><td>K</td><td>Simulate battle damage (random system)</td></tr>
@@ -315,7 +316,7 @@ window.FDM = (() => {
     const shear = Math.min(1, Math.pow(agl / 300, 0.16));
     const steady = scl(steadyFull, shear);
     const nearGround = Math.exp(-agl / 250);
-    const sigma = (0.6 + 2.2 * nearGround + 8.0 * Params.weather) * Params.turbulence * (1 + Params.windSpeed / 10);
+    const sigma = (0.6 + 2.2 * nearGround + 8.0 * Params.weather + 3.0 * (Params.cloudTurb || 0)) * Params.turbulence * (1 + Params.windSpeed / 10);
     // Dryden-like: first-order filters with length scale L ~ 200 m -> tau = L/V
     const V = Math.max(30, s.V || 60);
     const tau = 200 / V, k = Math.min(1, dt / tau);
@@ -715,12 +716,52 @@ renderer.shadowMap.enabled = true;
 document.body.prepend(renderer.domElement);
 
 const scene = new THREE.Scene();
-scene.background = new THREE.Color(0x9fc7e6);
-scene.fog = new THREE.Fog(0x9fc7e6, 900, 5200);
-const camera = new THREE.PerspectiveCamera(75, innerWidth / innerHeight, 0.3, 9000);
+scene.fog = new THREE.Fog(0x9fc7e6, 2000, 14000);
+const camera = new THREE.PerspectiveCamera(75, innerWidth / innerHeight, 0.3, 90000);
+// sky dome: gradient that thins and darkens with altitude, haze band at the horizon, sun glow, horizon dip for Earth curvature
+const skyUniforms = { uAlt: { value: 0 }, uSun: { value: new THREE.Vector3(0.4, 0.7, 0.3).normalize() }, uDip: { value: 0 }, uWeather: { value: 0 }, uHaze: { value: new THREE.Color(0x9fc7e6) } };
+const sky = new THREE.Mesh(new THREE.SphereGeometry(60000, 32, 24), new THREE.ShaderMaterial({
+  side: THREE.BackSide, depthWrite: false, fog: false,
+  uniforms: skyUniforms,
+  vertexShader: `varying vec3 vDir; void main(){ vDir = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); gl_Position.z = gl_Position.w; }`,
+  fragmentShader: `
+    uniform float uAlt; uniform vec3 uSun; uniform float uDip; uniform float uWeather; uniform vec3 uHaze; varying vec3 vDir;
+    void main(){
+      float y = vDir.y + uDip;                       // horizon dips below eye level as altitude rises
+      float thin = clamp(uAlt / 30000.0, 0.0, 1.0);  // air gets thin: zenith goes deep blue, then towards black
+      vec3 zenith = mix(vec3(0.28,0.52,0.86), vec3(0.02,0.04,0.12), thin);
+      vec3 mid = mix(vec3(0.55,0.72,0.92), vec3(0.15,0.30,0.60), thin);
+      vec3 horizon = mix(uHaze, vec3(0.75,0.78,0.80), uWeather * 0.6);
+      float t = clamp(y, 0.0, 1.0);
+      vec3 col = mix(mid, zenith, pow(t, 0.55));
+      float hz = exp(-abs(y) * (9.0 + thin * 25.0));  // haze band hugging the horizon, thinner when high
+      col = mix(col, horizon, hz * (1.0 - thin * 0.5));
+      if (y < 0.0) col = mix(horizon, horizon * 0.96, clamp(-y * 4.0, 0.0, 1.0));   // below the horizon: match the fog so the ground fades seamlessly
+      float sd = max(dot(normalize(vDir), uSun), 0.0);
+      col += vec3(1.0,0.95,0.8) * (pow(sd, 400.0) * 1.5 + pow(sd, 12.0) * 0.18 * (1.0 - thin * 0.7));
+      gl_FragColor = vec4(col, 1.0);
+    }`
+}));
+sky.frustumCulled = false; sky.renderOrder = -10; scene.add(sky);
+scene.background = null;
+const EARTH_R = 6371000;
+function updateAtmosphere(focus, altitude) {
+  const alt = Math.max(0, altitude);
+  skyUniforms.uAlt.value = alt;
+  skyUniforms.uDip.value = Math.sqrt(2 * alt / EARTH_R + (alt / EARTH_R) * (alt / EARTH_R));   // horizon dip (rad ≈ sin)
+  skyUniforms.uWeather.value = FDM.Params.weather;
+  sky.position.copy(focus);
+  // haze: a 2 km boundary layer that thins with altitude; fog never fully hides the ground from altitude
+  const hazeFactor = Math.exp(-alt / 2200) * (1 + FDM.Params.weather * 2.5);
+  // the far tier ends ~34 km out; distant ground always fades into the horizon haze before that edge
+  const far = 8000 + 25000 * Math.min(1, alt / 3000);
+  scene.fog.near = 300 + 2500 * (1 - hazeFactor); scene.fog.far = far / (1 + FDM.Params.weather * 1.6);
+  const h = skyUniforms.uHaze.value; h.setRGB(0.62 + 0.08 * (1 - hazeFactor), 0.74 + 0.05 * (1 - hazeFactor), 0.88); h.lerp(new THREE.Color(0.72, 0.74, 0.76), FDM.Params.weather * 0.7);
+  scene.fog.color.copy(h);
+}
 
 const sun = new THREE.DirectionalLight(0xfff3d6, 1.4);
-sun.position.set(400, 900, 300);
+sun.position.set(400, 700, 300);
 sun.castShadow = true;
 sun.shadow.mapSize.set(2048, 2048);
 Object.assign(sun.shadow.camera, { left: -300, right: 300, top: 300, bottom: -300, near: 100, far: 2500 });
@@ -747,6 +788,18 @@ const CH = 1200, CSEG = 36, RADIUS = 4;
 const chunks = new Map();
 const cLow = new THREE.Color(0x5f8a45), cMid = new THREE.Color(0x8b8560), cHigh = new THREE.Color(0xdedad2), cSea = new THREE.Color(0x3a6f8f);
 const groundMat = new THREE.MeshLambertMaterial({ vertexColors: true });
+// Earth curvature: drop vertices by d²/2R from the camera, so far terrain really falls below the horizon
+const curveUniform = { uCam: { value: new THREE.Vector3() } };
+groundMat.onBeforeCompile = sh => { sh.uniforms.uCam = curveUniform.uCam; sh.vertexShader = sh.vertexShader.replace("#include <common>", "#include <common>\nuniform vec3 uCam;").replace("#include <begin_vertex>", `#include <begin_vertex>
+  { vec4 wp = modelMatrix * vec4(transformed, 1.0); float dx = wp.x - uCam.x, dz = wp.z - uCam.z; transformed.y -= (dx*dx + dz*dz) / (2.0 * 6371000.0); }`); };
+// far-tier material: same curvature, plus it sinks 80 m wherever the fine near tier covers, so the coarse mesh never pokes through
+const farMat = new THREE.MeshLambertMaterial({ vertexColors: true });
+const farUniform = { uNearR: { value: 5000 } };
+farMat.onBeforeCompile = sh => { sh.uniforms.uCam = curveUniform.uCam; sh.uniforms.uNearR = farUniform.uNearR; sh.vertexShader = sh.vertexShader.replace("#include <common>", "#include <common>\nuniform vec3 uCam; uniform float uNearR;").replace("#include <begin_vertex>", `#include <begin_vertex>
+  { vec4 wp = modelMatrix * vec4(transformed, 1.0); float dx = wp.x - uCam.x, dz = wp.z - uCam.z; transformed.y -= (dx*dx + dz*dz) / (2.0 * 6371000.0);
+    float inside = 1.0 - smoothstep(uNearR - 1500.0, uNearR, max(abs(dx), abs(dz))); transformed.y -= 80.0 * inside; }`); };
+const waterMat = new THREE.MeshPhongMaterial({ color: 0x2f6f97, shininess: 80, transparent: true, opacity: 0.85 });
+waterMat.onBeforeCompile = groundMat.onBeforeCompile;
 const boxMat = new THREE.MeshLambertMaterial({ color: 0xc94f3f });
 const bldgMat = new THREE.MeshLambertMaterial({ color: 0x9aa4ad });
 const balloonMat = new THREE.MeshLambertMaterial({ color: 0xf2b134 });
@@ -860,10 +913,36 @@ function placeCar(g, c, x, z, rot) {
   car.position.set(x, Math.max(0, terrainH(x, z)), z); car.rotation.y = rot;
   g.add(car); cars.push(car); g.userData.cars.push(car);
 }
+// far tier: coarse 4.8 km chunks out to ~36 km so the airfield is visible from 20 miles and the horizon has something on it
+const FCH = CH * 4, FSEG = 12, FRADIUS = 7;
+const farChunks = new Map(); let farQueue = [];
+function makeFarChunk(cx, cz) {
+  const geo = new THREE.PlaneGeometry(FCH, FCH, FSEG, FSEG); geo.rotateX(-Math.PI / 2);
+  const pos = geo.attributes.position, colors = []; const ox = cx * FCH, oz = cz * FCH;
+  for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i) + ox, z = pos.getZ(i) + oz, h = terrainH(x, z);
+    pos.setY(i, h - 3);
+    const col = h < -5 ? cSea : h < 60 ? cLow.clone().lerp(cMid, h / 60) : cMid.clone().lerp(cHigh, Math.min(1, (h - 60) / 120));
+    colors.push(col.r, col.g, col.b);
+  }
+  geo.setAttribute("color", new THREE.Float32BufferAttribute(colors, 3)); geo.computeVertexNormals();
+  const m = new THREE.Mesh(geo, farMat); m.position.set(ox, 0, oz); m.frustumCulled = true; return m;
+}
+function updateFarChunks(px, pz, budget) {
+  const ccx = Math.round(px / FCH), ccz = Math.round(pz / FCH); const want = new Set();
+  for (let dx = -FRADIUS; dx <= FRADIUS; dx++) for (let dz = -FRADIUS; dz <= FRADIUS; dz++) { const k = (ccx + dx) + "," + (ccz + dz); want.add(k); if (!farChunks.has(k) && !farQueue.some(q => q.k === k)) farQueue.push({ k, cx: ccx + dx, cz: ccz + dz, d: dx * dx + dz * dz }); }
+  farQueue = farQueue.filter(q => want.has(q.k)); farQueue.sort((a, b) => a.d - b.d);
+  for (let i = 0; i < budget && farQueue.length; i++) { const q = farQueue.shift(); const m = makeFarChunk(q.cx, q.cz); farChunks.set(q.k, m); scene.add(m); }
+  for (const [k, m] of farChunks) if (!want.has(k)) { m.geometry.dispose(); scene.remove(m); farChunks.delete(k); }
+  // far tiles entirely under the near tier are hidden; partial ones sink in the shader (uNearR is measured from the near-tier centre)
+  const nearR = CH * (RADIUS + 0.5);
+  farUniform.uNearR.value = nearR - 100;
+  for (const [k, m] of farChunks) { const dx = Math.abs(m.position.x - px), dz = Math.abs(m.position.z - pz); m.visible = !(dx < nearR - FCH / 2 && dz < nearR - FCH / 2); }
+}
 function* allTargets() { for (const c of chunks.values()) for (const t of c.userData.targets) if (t.visible) yield t; }
 function* allSolids() { for (const c of chunks.values()) for (const t of c.userData.solids) if (t.visible) yield t; }
 
-const water = new THREE.Mesh(new THREE.PlaneGeometry(CH * (RADIUS * 2 + 1), CH * (RADIUS * 2 + 1)), new THREE.MeshPhongMaterial({ color: 0x2f6f97, shininess: 80, transparent: true, opacity: 0.85 }));
+const water = new THREE.Mesh(new THREE.PlaneGeometry(80000, 80000, 64, 64), waterMat);
 water.rotation.x = -Math.PI / 2; water.position.y = -6;
 scene.add(water);
 const runway = new THREE.Mesh(new THREE.PlaneGeometry(40, 900), new THREE.MeshLambertMaterial({ color: 0x3a3a3f }));
@@ -1018,6 +1097,142 @@ pilotBody.add(torso, helmet, visor, legL, legR, armL, armR);
 pilotBody.traverse(o => { if (o.isMesh) o.castShadow = true; });
 pilotBody.visible = false; scene.add(pilotBody);
 
+
+// ---------- effects: clouds, contrails, vortices, shock diamonds, exhaust shimmer, lights ----------
+// cloud layer: two noise-alpha planes (base and top) that follow the camera; inside the layer the fog closes in
+function pnoise(x, y, per, seed) {   // value noise on a periodic lattice (tileable)
+  const xi = Math.floor(x), yi = Math.floor(y), xf = x - xi, yf = y - yi, u = xf * xf * (3 - 2 * xf), v = yf * yf * (3 - 2 * yf);
+  const h = (i, j) => hash(((i % per) + per) % per + seed, ((j % per) + per) % per + seed * 7);
+  const a = h(xi, yi), b = h(xi + 1, yi), c = h(xi, yi + 1), d = h(xi + 1, yi + 1);
+  return a + (b - a) * u + (c - a) * v + (a - b - c + d) * u * v;
+}
+function noiseCanvasTex(size, octaves, seed) {
+  const c = document.createElement("canvas"); c.width = c.height = size; const g = c.getContext("2d"); const img = g.createImageData(size, size);
+  for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) {
+    let v = 0, amp = 0.5, f = 4 / size;
+    let per = 4;
+    for (let o = 0; o < octaves; o++) { v += pnoise(x * f, y * f, per, seed + o * 11) * amp; amp *= 0.5; f *= 2; per *= 2; }   // lattice wraps at `per`, so the texture tiles
+    const i = (y * size + x) * 4; img.data[i] = img.data[i + 1] = img.data[i + 2] = 255; img.data[i + 3] = Math.max(0, Math.min(255, (v - 0.35) * 600));
+  }
+  g.putImageData(img, 0, 0); const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; return t;
+}
+const cloudTex = noiseCanvasTex(256, 4, 7.3);
+const CLOUD = { base: 1500, thick: 500, size: 72000, repeat: 18 };
+const cloudMat = new THREE.MeshLambertMaterial({ map: cloudTex, alphaMap: cloudTex, transparent: true, side: THREE.DoubleSide, depthWrite: false, color: 0xffffff, opacity: 0 });
+const cloudBase = new THREE.Mesh(new THREE.PlaneGeometry(CLOUD.size, CLOUD.size), cloudMat); cloudBase.rotation.x = -Math.PI / 2; cloudBase.renderOrder = 5;
+const cloudTop = cloudBase.clone(); cloudTop.material = cloudMat;
+scene.add(cloudBase, cloudTop);
+cloudTex.repeat.set(CLOUD.repeat, CLOUD.repeat);
+let inCloud = 0;
+
+// ribbons (contrail, wingtip vortices): a strip of quads with per-vertex age fade
+function makeRibbon(n, width, color, life) {
+  const geo = new THREE.BufferGeometry();
+  const pos = new Float32Array(n * 2 * 3), age = new Float32Array(n * 2), idx = [];
+  for (let i = 0; i < n - 1; i++) { const a = i * 2, b = a + 1, c = a + 2, d = a + 3; idx.push(a, b, c, b, d, c); }
+  geo.setAttribute("position", new THREE.BufferAttribute(pos, 3)); geo.setAttribute("age", new THREE.BufferAttribute(age, 1)); geo.setIndex(idx);
+  const mat = new THREE.ShaderMaterial({ transparent: true, depthWrite: false, fog: true, uniforms: THREE.UniformsUtils.merge([THREE.UniformsLib.fog, { uColor: { value: new THREE.Color(color) }, uLife: { value: life } }]),
+    vertexShader: `attribute float age; varying float vA;
+#include <fog_pars_vertex>
+void main(){ vA = age; vec4 mvPosition = modelViewMatrix * vec4(position,1.0); gl_Position = projectionMatrix * mvPosition;
+#include <fog_vertex>
+}`,
+    fragmentShader: `uniform vec3 uColor; uniform float uLife; varying float vA;
+#include <fog_pars_fragment>
+void main(){ float a = clamp(1.0 - vA / uLife, 0.0, 1.0); a = a * a * 0.55; if (vA < 0.0) a = 0.0; gl_FragColor = vec4(uColor, a);
+#include <fog_fragment>
+}` });
+  const mesh = new THREE.Mesh(geo, mat); mesh.frustumCulled = false; mesh.renderOrder = 6;
+  const r = { mesh, n, width, head: 0, count: 0, pts: new Array(n).fill(null), timer: 0, life };
+  for (let i = 0; i < n * 2; i++) age[i] = 1e9;
+  return r;
+}
+function ribbonPush(r, p, dir) {
+  // horizontal ribbon: offset perpendicular to the direction of travel, in the ground plane
+  let sx = -dir.z, sz = dir.x; const l = Math.hypot(sx, sz) || 1; sx /= l; sz /= l;
+  const i = r.head; r.pts[i] = { x: p.x, y: p.y, z: p.z, sx, sz, t: 0 };
+  r.head = (r.head + 1) % r.n; r.count = Math.min(r.count + 1, r.n);
+}
+function ribbonUpdate(r, dt, active, widthScale) {
+  const pos = r.mesh.geometry.attributes.position.array, age = r.mesh.geometry.attributes.age.array;
+  // oldest first so the strip is ordered
+  let k = 0;
+  for (let j = 0; j < r.n; j++) {
+    const idx = (r.head + j) % r.n; const p = r.pts[idx];
+    if (!p) { pos[k * 6] = pos[k * 6 + 3] = 0; age[k * 2] = age[k * 2 + 1] = 1e9; k++; continue; }
+    p.t += dt;
+    const w = r.width * (widthScale || 1) * (1 + p.t * 0.25);
+    pos[k * 6] = p.x + p.sx * w; pos[k * 6 + 1] = p.y; pos[k * 6 + 2] = p.z + p.sz * w;
+    pos[k * 6 + 3] = p.x - p.sx * w; pos[k * 6 + 4] = p.y; pos[k * 6 + 5] = p.z - p.sz * w;
+    age[k * 2] = age[k * 2 + 1] = active || p.t < r.life ? p.t : 1e9;
+    k++;
+  }
+  r.mesh.geometry.attributes.position.needsUpdate = true; r.mesh.geometry.attributes.age.needsUpdate = true;
+  r.mesh.visible = r.count > 1;
+}
+const contrail = makeRibbon(160, 1.6, 0xffffff, 40);
+const vortexL = makeRibbon(50, 0.25, 0xdfe6ea, 1.6), vortexR = makeRibbon(50, 0.25, 0xdfe6ea, 1.6);
+scene.add(contrail.mesh, vortexL.mesh, vortexR.mesh);
+let trailT = 0;
+
+// afterburner shock diamonds: bright double-cones spaced along the plume, closer together as the jet goes supersonic
+const diamondMat = new THREE.MeshBasicMaterial({ color: 0xfff1c0, transparent: true, opacity: 0.85, blending: THREE.AdditiveBlending, depthWrite: false });
+const diamonds = []; for (let i = 0; i < 5; i++) { const d = new THREE.Mesh(new THREE.OctahedronGeometry(0.42, 0), diamondMat); d.scale.set(1, 1, 1.8); d.visible = false; jet.add(d); diamonds.push(d); }
+// exhaust shimmer: a few jittering translucent quads behind the nozzle (a stand-in for a refraction pass)
+const shimmerMat = new THREE.MeshBasicMaterial({ color: 0xbfd8ea, transparent: true, opacity: 0.05, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending });
+const shimmers = []; for (let i = 0; i < 6; i++) { const q = new THREE.Mesh(new THREE.PlaneGeometry(1.6, 1.6), shimmerMat); q.visible = false; jet.add(q); shimmers.push(q); }
+// navigation, strobe and landing lights
+function glowTex(color) { const c = document.createElement("canvas"); c.width = c.height = 64; const g = c.getContext("2d"); const gr = g.createRadialGradient(32, 32, 0, 32, 32, 32); gr.addColorStop(0, "rgba(255,255,255,1)"); gr.addColorStop(0.25, color); gr.addColorStop(1, "rgba(0,0,0,0)"); g.fillStyle = gr; g.fillRect(0, 0, 64, 64); return new THREE.CanvasTexture(c); }
+const mkLight = (color, size, x, y, z) => { const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex(color), transparent: true, depthWrite: false, blending: THREE.AdditiveBlending })); sp.scale.set(size, size, 1); sp.position.set(x, y, z); jet.add(sp); return sp; };
+const navL = mkLight("rgba(255,40,30,0.9)", 1.4, -9.1 * 1, -0.3, -4.2), navR = mkLight("rgba(40,255,80,0.9)", 1.4, 9.1, -0.3, -4.2), navTail = mkLight("rgba(255,255,255,0.9)", 1.2, 0, 4.4, -6.9);
+const strobeTop = mkLight("rgba(255,255,255,1)", 2.2, 0, 1.0, -5.5), strobeBelly = mkLight("rgba(255,255,255,1)", 2.2, 0, -1.3, 0.5);
+const landingLight = new THREE.SpotLight(0xfff4d6, 0, 400, 0.22, 0.6, 1.2); landingLight.position.set(0, -1.2, 4.9); landingLight.target.position.set(0, -1.9, 60); jet.add(landingLight, landingLight.target);
+const landingGlow = mkLight("rgba(255,244,214,1)", 1.6, 0, -1.6, 4.95);
+let lightsMode = 1;   // 0 off, 1 nav+strobe, 2 nav+strobe+landing light
+const sunDir = new THREE.Vector3(400, 700, 300).normalize();
+
+function updateEffects(dt) {
+  const alt = fs.pos[1];
+  // --- clouds ---
+  const cov = FDM.Params.weather;
+  const base = CLOUD.base + cov * 200, top = base + CLOUD.thick * (0.5 + cov);
+  cloudMat.opacity = 0.15 + 0.85 * Math.min(1, cov * 1.8);
+  cloudBase.visible = cloudTop.visible = cov > 0.05;
+  cloudBase.position.set(camera.position.x, base, camera.position.z); cloudTop.position.set(camera.position.x, top, camera.position.z);
+  cloudTex.offset.set(camera.position.x / CLOUD.size * CLOUD.repeat, -camera.position.z / CLOUD.size * CLOUD.repeat);
+  const cy = camera.position.y;
+  const want = cov > 0.05 && cy > base - 40 && cy < top + 40 ? 1 : 0;
+  inCloud += (want - inCloud) * Math.min(1, dt / 0.6);
+  if (inCloud > 0.01) { scene.fog.near = scene.fog.near * (1 - inCloud) + 10 * inCloud; scene.fog.far = scene.fog.far * (1 - inCloud) + 140 * inCloud; scene.fog.color.lerp(new THREE.Color(0.86, 0.88, 0.9), inCloud); }
+  FDM.Params.cloudTurb = inCloud * 2.5;
+  // --- contrail (cold air above ~8 km with the engine running) and wingtip vortices (high α, humid/low air) ---
+  trailT += dt;
+  const running = fs.engState === "run" && state.alive;
+  const trailOn = running && alt > 8000 && alt < 14000;
+  const vortOn = state.alive && fs.alpha > 11 * Math.PI / 180 && fs.V > 60 && (cov > 0.25 || alt < 1800);
+  if (trailT > 0.05) {
+    trailT = 0;
+    const dir = new THREE.Vector3(fs.vel[0], fs.vel[1], fs.vel[2]);
+    if (trailOn) ribbonPush(contrail, jet.localToWorld(new THREE.Vector3(0, 0, -9)), dir);
+    if (vortOn) { ribbonPush(vortexL, jet.localToWorld(new THREE.Vector3(-9 * spec.wingspan, -0.3, -4)), dir); ribbonPush(vortexR, jet.localToWorld(new THREE.Vector3(9 * spec.wingspan, -0.3, -4)), dir); }
+  }
+  ribbonUpdate(contrail, dt, trailOn, 1); ribbonUpdate(vortexL, dt, vortOn, 1); ribbonUpdate(vortexR, dt, vortOn, 1);
+  // --- shock diamonds & shimmer ---
+  const ab = fs.abLit || 0, M = fs.M || 0;
+  const spacing = 0.7 + 0.5 * Math.min(1.5, M);
+  for (let i = 0; i < diamonds.length; i++) { const d = diamonds[i]; d.visible = ab > 0.4 && state.alive && jet.visible; d.position.set(0, 0, -8.6 - i * spacing); const sc = ab * (1 - i * 0.14) * (0.8 + 0.2 * Math.sin(performance.now() / 30 + i)); d.scale.set(sc, sc, sc * 1.8); }
+  for (let i = 0; i < shimmers.length; i++) { const q = shimmers[i]; q.visible = running && jet.visible && state.cam !== 0; q.position.set((Math.random() - 0.5) * 0.4, (Math.random() - 0.5) * 0.4, -8.5 - i * 0.9 - Math.random() * 0.3); q.rotation.set(Math.random(), Math.random(), Math.random()); const sc = (0.6 + fs.rpm * 0.8 + ab) * (1 + i * 0.25); q.scale.set(sc, sc, 1); }
+  // --- lights ---
+  const nav = lightsMode > 0 && state.alive && jet.visible;
+  navL.visible = navR.visible = navTail.visible = nav;
+  const strobe = nav && (performance.now() % 1400) < 90;
+  strobeTop.visible = strobeBelly.visible = strobe;
+  const ll = lightsMode === 2 && gearAnim > 0.9 && state.alive;
+  landingLight.intensity = ll ? 2.5 : 0; landingGlow.visible = ll;
+  // dim the sprites when the camera is inside (they are on the airframe)
+  for (const sp of [navL, navR, navTail, strobeTop, strobeBelly, landingGlow]) sp.material.opacity = state.cam === 0 ? 0.35 : 1;
+}
+
 // ---------- state & input ----------
 const fwd = new THREE.Vector3(), up = new THREE.Vector3(), tmpV = new THREE.Vector3();
 let fs = FDM.newState();
@@ -1074,6 +1289,7 @@ function handleKey(code) {
   if (e.code === "KeyM") muteBtn.click();
   if (e.code === "KeyI" && !pilot.active && state.alive) { if (FDM.engineStart(fs)) flashFor(fs.onGround ? "Starter engaged" : "Relight attempt — needs windmilling rpm (≥ 200 kt) and below 36,000 ft", 2000); }
   if (e.code === "KeyK" && !pilot.active && state.alive) { const hits = FDM.applyDamage(fs, 1); flashFor("Battle damage: " + hits.join(", "), 2500); snd.play("hitTaken"); }
+  if (e.code === "KeyN" && !pilot.active) { lightsMode = (lightsMode + 1) % 3; flashFor(["Lights off", "Nav + strobe", "Nav + strobe + landing light"][lightsMode], 1000); }
   if (e.code === "KeyL") { FDM.Params.fbw = !FDM.Params.fbw; flashFor(FDM.Params.fbw ? "Fly-by-wire: normal law" : "Direct law — raw surfaces, no limits", 1500); }
   if (e.code === "KeyH") { help.style.display = ""; state.paused = true; (document.exitPointerLock && document.exitPointerLock()); }
 }
@@ -2010,8 +2226,11 @@ function loop(now) {
     }
   } else if (!pilot.active) { stepJet(0); }
   const focus = updateCamera(dt);
-  updateChunks(focus.x, focus.z);
+  updateChunks(focus.x, focus.z); updateFarChunks(focus.x, focus.z, 3);
   water.position.x = focus.x; water.position.z = focus.z;
+  curveUniform.uCam.value.copy(camera.position);
+  updateAtmosphere(camera.position, camera.position.y);
+  updateEffects(dt);
   hud(focus); updateTouchButtons(); snd.update(dt);
   if (!pilot.active && state.cam === 0 && state.alive) {
     updateInstruments();

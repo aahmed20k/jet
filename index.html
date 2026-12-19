@@ -121,7 +121,7 @@
     <tr><td>E</td><td>Get in / out of a car. Cars are parked around the airfield and across the map</td></tr>
     <tr><td>Driving</td><td>W/S gas and brake, A/D steer, Shift boost, Space handbrake, Tab garage</td></tr>
     <tr><td>Tab</td><td>Hangar: paint and tune your jet</td></tr>
-    <tr><td>C</td><td>Camera: cockpit / chase / free-look (mouse orbits) — on foot: first / third person</td></tr>
+    <tr><td>C</td><td>Camera: cockpit / chase / free-look / tower (fly-bys with doppler and sonic booms) — on foot: first / third person</td></tr>
     <tr><td>R</td><td>Respawn at the runway</td></tr>
     <tr><td>M</td><td>Mute / unmute</td></tr>
   </table>
@@ -1026,7 +1026,7 @@ let gearAnim = 1;   // 1 = down & locked, 0 = up
 const ground = FDM.makeGround(terrainH, {
   brake: () => (keys.KeyB ? 1 : 0),
   steer: () => fctl.yaw,
-  onTouchdown: st => { const fpm = st.touchdownSink * 196.85; flashFor(fpm > 600 ? `Hard touchdown — ${fpm.toFixed(0)} ft/min` : `Touchdown ${fpm.toFixed(0)} ft/min`, 1800); snd.play("land"); },
+  onTouchdown: st => { const fpm = st.touchdownSink * 196.85; flashFor(fpm > 600 ? `Hard touchdown — ${fpm.toFixed(0)} ft/min` : `Touchdown ${fpm.toFixed(0)} ft/min`, 1800); snd.play("touchdownChirp"); },
   onGearDamage: st => { flashFor("Gear damaged — it'll pull and the drag is up. Land gently next time.", 3000); snd.play("crash"); },
   onGearCollapse: st => { flashFor("Gear collapsed", 2000); snd.play("crash"); },
   onTailstrike: st => { flashFor("Tailstrike!", 1500); snd.play("land"); st.tailDamage = true; },
@@ -1062,7 +1062,7 @@ function handleKey(code) {
   if (code === "Tab") { toggleHangar(); return; }
   if (state.paused) return;
   const e = { code };
-  if (e.code === "KeyC") { if (pilot.active) pilot.cam = (pilot.cam + 1) % 2; else state.cam = (state.cam + 1) % 3; }
+  if (e.code === "KeyC") { if (pilot.active) pilot.cam = (pilot.cam + 1) % 2; else { state.cam = (state.cam + 1) % 4; if (state.cam === 3) { towerPos.set(jet.position.x + 350, Math.max(-6, terrainH(jet.position.x + 350, jet.position.z)) + 25, jet.position.z + 120); } } }
   if (e.code === "KeyR") respawn();
   if (e.code === "KeyX") eject();
   if (e.code === "KeyG" && !pilot.active && state.alive) { if (fs.onGround && FDM.Params.gearDown) flashFor("Weight on wheels — gear stays down", 1200); else { FDM.Params.gearDown = !FDM.Params.gearDown; flashFor(FDM.Params.gearDown ? "Gear down" : "Gear up", 1000); snd.play("gear"); } }
@@ -1269,6 +1269,10 @@ const snd = (() => {
   const engF = ctx.createBiquadFilter(); engF.type = "lowpass"; engF.frequency.value = 300;
   const engG = ctx.createGain(); engG.gain.value = 0;
   eng.connect(engF); eng2.connect(engF); engF.connect(engG); engG.connect(master); eng.start(); eng2.start();
+  const whine = ctx.createOscillator(); whine.type = "sine"; whine.frequency.value = 1800;
+  const whine2 = ctx.createOscillator(); whine2.type = "triangle"; whine2.frequency.value = 3600;
+  const whineG = ctx.createGain(); whineG.gain.value = 0; whine.connect(whineG); whine2.connect(whineG); whineG.connect(master); whine.start(); whine2.start();
+  const hornO = ctx.createOscillator(); hornO.type = "square"; hornO.frequency.value = 420; const hornG = ctx.createGain(); hornG.gain.value = 0; hornO.connect(hornG); hornG.connect(master); hornO.start();
   const jetN = loopNoise(); const jetF = ctx.createBiquadFilter(); jetF.type = "bandpass"; jetF.frequency.value = 900; jetF.Q.value = 0.6;
   const jetG = ctx.createGain(); jetG.gain.value = 0; jetN.connect(jetF); jetF.connect(jetG); jetG.connect(master);
   const windN = loopNoise(); const windF = ctx.createBiquadFilter(); windF.type = "lowpass"; windF.frequency.value = 400;
@@ -1307,6 +1311,11 @@ const snd = (() => {
     jetpackOn: () => tone(200, 0.4, 0.2, "sawtooth", 800),
     caught: () => { tone(120, 1.2, 0.5, "sawtooth", 30); burst(1.0, 400, 60, 0.7); },
     click: () => tone(1200, 0.04, 0.1, "square"),
+    boom: (vol) => { burst(0.9, 150, 30, Math.min(1.5, vol || 1)); tone(35, 0.6, Math.min(0.8, (vol || 1) * 0.6), "sine", 20); setTimeout(() => burst(0.5, 120, 30, Math.min(1, (vol || 1) * 0.7)), 90); },
+    pullup: () => { tone(700, 0.22, 0.2, "square", 1100); setTimeout(() => tone(700, 0.22, 0.2, "square", 1100), 300); },
+    altitude: () => { tone(1200, 0.12, 0.18, "sine"); setTimeout(() => tone(900, 0.2, 0.15, "sine"), 160); },
+    radio: () => { burst(0.08, 2500, 1200, 0.18, "bandpass"); setTimeout(() => burst(0.15 + Math.random() * 0.4, 1500 + Math.random() * 800, 900, 0.1, "bandpass"), 100); setTimeout(() => tone(1500, 0.04, 0.08, "square"), 600); },
+    touchdownChirp: () => burst(0.25, 1800, 400, 0.4, "bandpass"),
     bang: () => { burst(0.25, 400, 60, 1.2); tone(60, 0.3, 0.5, "square", 30); },
     flameout: () => { burst(2.5, 600, 80, 0.4); },
     abLight: () => { burst(0.5, 200, 60, 0.9); tone(45, 0.6, 0.4, "sine", 30); },
@@ -1316,9 +1325,9 @@ const snd = (() => {
     gear: () => { burst(1.4, 300, 120, 0.25); tone(90, 1.4, 0.12, "sawtooth", 70); },
     flap: () => tone(140, 0.8, 0.1, "sawtooth", 120),
   };
-  let stepT = 0;
+  let stepT = 0, lastAgl = 1e9, wasInCone = false; const warnT = { pull: 0, alt: 0, radio: 20 }; const stats = { booms: 0, pullups: 0, horn: 0, dop: 1 };
   return {
-    ready: true,
+    ready: true, stats,
     resume() { if (ctx.state !== "running") ctx.resume(); },
     toggle() { muted = !muted; ramp(master.gain, muted ? 0 : 0.6, 0.05); return muted; },
     play(name) { if (!muted && fx[name]) fx[name](); },
@@ -1326,25 +1335,65 @@ const snd = (() => {
       const t = 0.08;
       const flying = !pilot.active && state.alive;
       const car = pilot.car;
-      const thr = flying ? state.throttle : 0, spd = pilot.active ? pilot.vel.length() : state.speed;
-      // engine: pitch and volume follow throttle; volume drops slightly outside the cockpit
+      const f = typeof fs !== "undefined" ? fs : null;
       const inside = !pilot.active && state.cam === 0;
-      ramp(eng.frequency, 45 + thr * 70 + (state.boosting ? 25 : 0), 0.3);
-      ramp(eng2.frequency, 67 + thr * 105, 0.3);
-      ramp(engF.frequency, 200 + thr * 700, t);
+      // listener: the camera. Doppler applies when the listener is not riding the jet (on foot, in a car, tower view).
+      let dop = 1, dist = 0;
+      const listenerStatic = pilot.active || state.cam === 3;
+      if (f && state.alive) {
+        const dx = jet.position.x - camera.position.x, dy = jet.position.y - camera.position.y, dz = jet.position.z - camera.position.z;
+        dist = Math.hypot(dx, dy, dz);
+        if (listenerStatic && dist > 1) {
+          const vr = (f.vel[0] * dx + f.vel[1] * dy + f.vel[2] * dz) / dist;   // source speed toward listener (+ = approaching)
+          const c = f.atm ? f.atm.a : 340;
+          dop = Math.max(0.3, Math.min(4, c / Math.max(c * 0.25, c - vr)));
+        }
+      }
+      // distance attenuation for a static listener: jet at 1 km is ~ -30 dB
+      const att = listenerStatic && f ? Math.min(1, 60 / Math.max(60, dist)) : 1;
+      // engine: whine tracks rpm, core rumble tracks rpm and AB; quieter inside the canopy
+      const rpm = f && state.alive ? f.rpm : 0, ab = f ? f.abLit : 0, running = f && (f.engState === "run" || f.engState === "stall" || f.engState === "start");
+      const engVol = flying || (pilot.active && state.alive) ? (0.05 + rpm * 0.3) * (inside ? 0.6 : 1) * att * (pilot.active ? 1.3 : 1) : 0;
+      ramp(eng.frequency, (30 + rpm * 70) * dop, 0.25);
+      ramp(eng2.frequency, (45 + rpm * 105) * dop, 0.25);
+      ramp(engF.frequency, 150 + rpm * 800 + ab * 300, t);
+      ramp(whine.frequency, (600 + rpm * 2600) * dop, 0.2); ramp(whine2.frequency, (1200 + rpm * 5200) * dop, 0.2);
+      ramp(whineG.gain, (running ? 0.012 + rpm * 0.05 : 0) * (inside ? 1.2 : 0.7) * att, t);
       if (car) {
         const v = Math.abs(car.userData.speed) / 42, rev = Math.min(1, v * 1.4 + (keys.KeyW || pad.y > 0.2 ? 0.15 : 0));
         ramp(eng.frequency, 30 + rev * 60, 0.2); ramp(eng2.frequency, 45 + rev * 90, 0.2); ramp(engF.frequency, 150 + rev * 500, t);
         ramp(engG.gain, 0.12 + rev * 0.25, t);
-      } else ramp(engG.gain, flying ? (0.05 + thr * 0.28) * (inside ? 0.7 : 1) : 0, t);
-      ramp(jetF.frequency, 500 + thr * 1500, t);
-      ramp(jetG.gain, flying ? thr * 0.35 : 0, t);
-      ramp(abG.gain, (flying || car) && state.boosting ? 0.9 : (pilot.active && pilot.jetpack ? 0.35 : 0), 0.15);
+      } else ramp(engG.gain, (f && f.engState === "stall" ? engVol * (0.6 + 0.4 * Math.sin(performance.now() / 40)) : engVol), t);
+      ramp(jetF.frequency, (500 + rpm * 1500) * dop, t);
+      ramp(jetG.gain, (running && state.alive ? Math.pow(Math.max(0, rpm - 0.5) * 2, 2) * 0.35 : 0) * (inside ? 0.5 : 1) * att, t);
+      ramp(abG.gain, ab * 0.9 * (inside ? 0.6 : 1) * att + (pilot.active && pilot.jetpack ? 0.35 : 0) + (car && state.boosting ? 0.6 : 0), 0.15);
       ramp(abF.frequency, pilot.active && pilot.jetpack ? 900 : 160, 0.2);
-      // wind rises with airspeed (quieter inside the canopy)
-      const wind = Math.min(1, spd / 250);
-      ramp(windG.gain, wind * (pilot.active ? 0.9 : inside ? 0.25 : 0.55), t);
-      ramp(windF.frequency, 200 + wind * 2500, t);
+      // wind: scales with dynamic pressure (√q keeps it from exploding), louder outside the canopy
+      const qb = f && !pilot.active ? f.qbar : 0.5 * 1.225 * pilot.vel.lengthSq();
+      const wind = Math.min(1, Math.sqrt(qb) / 230);
+      ramp(windG.gain, wind * (pilot.active && !car ? 0.9 : inside ? 0.22 : 0.55) + (f && f.buffet ? f.buffet * 0.25 : 0), t);
+      ramp(windF.frequency, 200 + wind * 2800 + (f && f.buffet ? f.buffet * 600 : 0), t);
+      // warning tones (cockpit only)
+      if (flying && f) {
+        const a = f.alpha * 57.3, agl = (f.agl || 0) * 3.281;
+        const horn = a > 20 && f.V > 30 && !f.onGround ? Math.min(1, (a - 20) / 6) : 0;
+        stats.horn = horn; stats.dop = dop;
+        ramp(hornG.gain, horn * 0.12, 0.05); ramp(hornO.frequency, 380 + horn * 120, 0.05);
+        warnT.pull -= dt; warnT.alt -= dt; warnT.radio -= dt;
+        if (!f.onGround && agl < 300 && f.vel[1] < -12 && !FDM.Params.gearDown && warnT.pull < 0) { warnT.pull = 0.9; stats.pullups++; fx.pullup(); }
+        if (!f.onGround && agl < 400 && f.vel[1] < -2 && lastAgl >= 400 && warnT.alt < 0) { warnT.alt = 10; fx.altitude(); }
+        lastAgl = agl;
+        if (warnT.radio < 0) { warnT.radio = 25 + Math.random() * 40; if (!muted) fx.radio(); }
+        // sonic boom: a static listener hears it when the Mach cone sweeps past; the cockpit never does
+        if (f.M > 1.0 && listenerStatic && dist > 1) {
+          const dx = camera.position.x - jet.position.x, dy = camera.position.y - jet.position.y, dz = camera.position.z - jet.position.z;
+          const vd = Math.hypot(f.vel[0], f.vel[1], f.vel[2]);
+          const cosA = -(f.vel[0] * dx + f.vel[1] * dy + f.vel[2] * dz) / (vd * dist);   // angle between velocity and listener, measured from the tail
+          const inCone = cosA > Math.sqrt(1 - 1 / (f.M * f.M));                         // half-angle μ: sin μ = 1/M
+          if (inCone && !wasInCone) { stats.booms++; fx.boom(Math.min(1.5, 2500 / Math.max(300, dist))); }
+          wasInCone = inCone;
+        } else wasInCone = false;
+      } else { ramp(hornG.gain, 0, 0.05); wasInCone = false; }
       // monsters: growl volume by nearest distance
       let near = 1e9;
       for (const m of monsters) near = Math.min(near, m.position.distanceTo(pilot.pos));
@@ -1645,6 +1694,7 @@ function stepMonsters(dt) {
 // ---------- camera ----------
 const camPos = new THREE.Vector3(), camLook = new THREE.Vector3(), headQ = new THREE.Quaternion(), e = new THREE.Euler();
 const headLag = { x: 0, y: 0, z: 0, v: 0 };
+const towerPos = new THREE.Vector3(350, 25, -300);
 let orbit = 0;
 function updateCamera(dt) {
   let focus = jet.position;
@@ -1688,6 +1738,7 @@ function updateCamera(dt) {
     jet.visible = state.alive;
     focus = pilot.pos;
   } else if (state.cam === 0) {   // cockpit
+    if (camera.fov !== 75) { camera.fov = 75; camera.updateProjectionMatrix(); }
     // head returns to center when the mouse is still
     const rec = 1 - Math.pow(0.3, dt);
     if (Math.abs(head.yaw) < 0.4) head.yaw *= 1 - rec; head.pitch *= 1 - rec;
@@ -1706,6 +1757,7 @@ function updateCamera(dt) {
     camera.up.copy(up);
     jet.visible = state.alive;
   } else if (state.cam === 1) {   // chase
+    if (camera.fov !== 75) { camera.fov = 75; camera.updateProjectionMatrix(); }
     canopy.visible = true; cockpit.visible = false; pilotBody.visible = false;
     tmpV.set(0, 6, -26).multiplyScalar(spec.size).applyQuaternion(jet.quaternion).add(jet.position);
     camPos.lerp(tmpV, 1 - Math.pow(0.02, dt));
@@ -1713,6 +1765,11 @@ function updateCamera(dt) {
     camera.position.copy(camPos);
     camera.up.lerp(up, 1 - Math.pow(0.05, dt)).normalize();
     camera.lookAt(camLook);
+    jet.visible = state.alive;
+  } else if (state.cam === 3) {   // tower: a fixed observer near the flight path — fly-bys, doppler, sonic booms
+    canopy.visible = true; cockpit.visible = false; pilotBody.visible = false;
+    camera.position.copy(towerPos); camera.up.set(0, 1, 0); camera.lookAt(jet.position);
+    const d = camera.position.distanceTo(jet.position); camera.fov = Math.max(12, Math.min(70, 2600 / Math.max(40, d))); camera.updateProjectionMatrix();
     jet.visible = state.alive;
   } else {                        // free-look: mouse/arrows orbit the jet
     canopy.visible = true; cockpit.visible = false; pilotBody.visible = false;

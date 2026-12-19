@@ -84,6 +84,7 @@
   <div class="tb" id="tReset" style="right:150px;top:60px">RESET</div>
   <div class="tb" id="tHangar" style="right:218px;top:60px">HANGAR</div>
 </div>
+<canvas id="hudc" style="position:fixed;inset:0;pointer-events:none;z-index:2"></canvas>
 <div id="gfx" style="position:fixed;inset:0;pointer-events:none;z-index:3;opacity:0"></div>
 <div id="hud">
   <div class="readout" id="hdg"><b>000</b><span>heading</span></div>
@@ -118,7 +119,7 @@
     <tr><td>E</td><td>Get in / out of a car. Cars are parked around the airfield and across the map</td></tr>
     <tr><td>Driving</td><td>W/S gas and brake, A/D steer, Shift boost, Space handbrake, Tab garage</td></tr>
     <tr><td>Tab</td><td>Hangar: paint and tune your jet</td></tr>
-    <tr><td>C</td><td>Camera: cockpit / chase / orbit — on foot: first / third person</td></tr>
+    <tr><td>C</td><td>Camera: cockpit / chase / free-look (mouse orbits) — on foot: first / third person</td></tr>
     <tr><td>R</td><td>Respawn at the runway</td></tr>
     <tr><td>M</td><td>Mute / unmute</td></tr>
   </table>
@@ -808,14 +809,14 @@ const matWing = new THREE.MeshPhongMaterial({ color: spec.wing, shininess: 60 })
 const matCanopy = new THREE.MeshPhongMaterial({ color: spec.canopy, shininess: 120, transparent: true, opacity: 0.35, side: THREE.DoubleSide });
 const matDark = new THREE.MeshPhongMaterial({ color: 0x2c3238 });
 const matFlame = new THREE.MeshBasicMaterial({ color: spec.flame, transparent: true, opacity: 0.8 });
-const fuse = new THREE.Mesh(new THREE.CylinderGeometry(0.9, 1.4, 14, 12), matBody); fuse.rotation.x = Math.PI / 2;
-const nose = new THREE.Mesh(new THREE.ConeGeometry(0.9, 4, 12), matBody); nose.rotation.x = Math.PI / 2; nose.position.z = 9;
+const fuse = new THREE.Mesh(new THREE.CylinderGeometry(0.72, 1.25, 14, 12), matBody); fuse.rotation.x = Math.PI / 2; fuse.position.y = -0.12;
+const nose = new THREE.Mesh(new THREE.ConeGeometry(0.72, 4.5, 12), matBody); nose.rotation.x = Math.PI / 2; nose.position.set(0, -0.3, 9.2); nose.rotation.x = Math.PI / 2 + 0.06;
 const wingShape = new THREE.Shape();
 wingShape.moveTo(0, 3); wingShape.lineTo(9, -3); wingShape.lineTo(9, -4.5); wingShape.lineTo(0, -3.5); wingShape.lineTo(-9, -4.5); wingShape.lineTo(-9, -3); wingShape.closePath();
 const wing = new THREE.Mesh(new THREE.ExtrudeGeometry(wingShape, { depth: 0.3, bevelEnabled: false }), matWing); wing.rotation.x = Math.PI / 2; wing.position.y = -0.3;
 const tail = new THREE.Mesh(new THREE.BoxGeometry(0.3, 4, 3.5), matWing); tail.position.set(0, 2.5, -5.5); tail.rotation.x = 0.4;
 const hstab = new THREE.Mesh(new THREE.BoxGeometry(7, 0.25, 2.5), matWing); hstab.position.set(0, 0.3, -6);
-const canopy = new THREE.Mesh(new THREE.SphereGeometry(1.1, 12, 8, 0, Math.PI * 2, 0, Math.PI / 2), matCanopy); canopy.scale.set(1, 0.8, 2.2); canopy.position.set(0, 0.8, 3);
+const canopy = new THREE.Mesh(new THREE.SphereGeometry(1.1, 12, 8, 0, Math.PI * 2, 0, Math.PI / 2), matCanopy); canopy.scale.set(1, 1.0, 2.2); canopy.position.set(0, 0.8, 3);
 const nozzle = new THREE.Mesh(new THREE.CylinderGeometry(1.2, 1.4, 1.5, 12), matDark); nozzle.rotation.x = Math.PI / 2; nozzle.position.z = -7.5;
 const flame = new THREE.Mesh(new THREE.ConeGeometry(0.9, 5, 10), matFlame); flame.rotation.x = -Math.PI / 2; flame.position.z = -10.5;
 jet.add(fuse, nose, wing, tail, hstab, canopy, nozzle, flame);
@@ -833,13 +834,13 @@ const cockpit = new THREE.Group();
 const matPanel = new THREE.MeshLambertMaterial({ color: 0x23282d });
 const matScreen = new THREE.MeshBasicMaterial({ color: 0x0f2a1c });
 const matFrame = new THREE.MeshLambertMaterial({ color: 0x3a4046 });
-const dash = new THREE.Mesh(new THREE.BoxGeometry(2.0, 0.7, 0.5), matPanel); dash.position.set(0, 1.05, 4.4); dash.rotation.x = -0.35;
-const glare = new THREE.Mesh(new THREE.BoxGeometry(2.2, 0.06, 0.9), matPanel); glare.position.set(0, 1.42, 4.6);
-const mfdL = new THREE.Mesh(new THREE.PlaneGeometry(0.42, 0.34), matScreen); mfdL.position.set(-0.55, 1.12, 4.12); mfdL.rotation.x = -0.35;
-const mfdR = mfdL.clone(); mfdR.position.x = 0.55;
-const mfdC = new THREE.Mesh(new THREE.PlaneGeometry(0.5, 0.2), matScreen); mfdC.position.set(0, 1.2, 4.12); mfdC.rotation.x = -0.35;
+const dash = new THREE.Mesh(new THREE.BoxGeometry(2.1, 0.75, 0.6), matPanel); dash.position.set(0, 0.84, 4.45); dash.rotation.x = -0.35;
+const glare = new THREE.Mesh(new THREE.BoxGeometry(2.2, 0.05, 0.45), matPanel); glare.position.set(0, 1.21, 4.72);
+const mfdL = new THREE.Mesh(new THREE.PlaneGeometry(0.4, 0.3), matScreen); mfdL.position.set(-0.68, 0.8, 4.08); mfdL.rotation.x = -0.35;
+const mfdR = mfdL.clone(); mfdR.position.x = 0.68;
+const mfdC = new THREE.Mesh(new THREE.PlaneGeometry(0.5, 0.12), matScreen); mfdC.position.set(0, 0.7, 4.08); mfdC.rotation.x = -0.35;
 const hudGlass = new THREE.Mesh(new THREE.PlaneGeometry(0.7, 0.5), new THREE.MeshBasicMaterial({ color: 0x8ee6a8, transparent: true, opacity: 0.12, side: THREE.DoubleSide }));
-hudGlass.position.set(0, 1.75, 4.55); hudGlass.rotation.x = -0.25;
+hudGlass.position.set(0, 1.72, 4.55); hudGlass.rotation.x = -0.25;
 const conL = new THREE.Mesh(new THREE.BoxGeometry(0.35, 0.3, 2.0), matPanel); conL.position.set(-0.85, 0.55, 3.2);
 const conR = conL.clone(); conR.position.x = 0.85;
 const seatBack = new THREE.Mesh(new THREE.BoxGeometry(0.9, 1.2, 0.25), matPanel); seatBack.position.set(0, 0.8, 2.0);
@@ -854,6 +855,63 @@ cockpit.add(dash, glare, mfdL, mfdR, mfdC, hudGlass, conL, conR, seatBack, stick
 const rail1 = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.05, 3.0), matFrame); rail1.position.set(-1.02, 0.95, 3.4);
 const rail2 = rail1.clone(); rail2.position.x = 1.02;
 cockpit.add(rail1, rail2);
+// --- instruments: attitude ball, HSI, engine dials, mirrors ---
+function canvasTex(w, h, draw) { const c = document.createElement("canvas"); c.width = w; c.height = h; draw(c.getContext("2d"), w, h); const t = new THREE.CanvasTexture(c); t.anisotropy = 4; return t; }
+// attitude ball: sky/ground sphere with pitch lines, bezel in front
+const adiTex = canvasTex(512, 256, (g, w, h) => {
+  g.fillStyle = "#3f7fc4"; g.fillRect(0, 0, w, h / 2); g.fillStyle = "#8b5a2b"; g.fillRect(0, h / 2, w, h / 2);
+  g.fillStyle = "#fff"; g.fillRect(0, h / 2 - 1.5, w, 3);
+  g.font = "bold 14px Arial"; g.textAlign = "center"; g.textBaseline = "middle";
+  for (let p = -80; p <= 80; p += 10) { if (!p) continue; const y = h / 2 - p / 180 * h; const len = p % 20 ? 40 : 70; g.fillRect(w / 2 - len / 2, y - 1, len, 2); if (!(p % 20)) { g.fillText(String(Math.abs(p)), w / 2 - len / 2 - 14, y); g.fillText(String(Math.abs(p)), w / 2 + len / 2 + 14, y); } }
+  for (let p = -85; p <= 85; p += 10) { const y = h / 2 - p / 180 * h; g.fillRect(w / 2 - 10, y - 1, 20, 2); }
+});
+const adiBall = new THREE.Mesh(new THREE.SphereGeometry(0.085, 32, 24), new THREE.MeshBasicMaterial({ map: adiTex }));
+const adiPivot = new THREE.Group(); adiPivot.position.set(0, 1.04, 4.08); adiPivot.add(adiBall);
+const adiBezel = new THREE.Mesh(new THREE.TorusGeometry(0.088, 0.012, 8, 32), matFrame); adiBezel.position.set(0, 1.04, 4.0);
+const adiWings = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.006, 0.004), new THREE.MeshBasicMaterial({ color: 0xffb020 })); adiWings.position.set(0, 1.04, 3.99);
+const adiDot = new THREE.Mesh(new THREE.SphereGeometry(0.006, 8, 8), new THREE.MeshBasicMaterial({ color: 0xffb020 })); adiDot.position.set(0, 1.04, 3.99);
+// HSI: compass rose disc rotating against heading, fixed lubber line
+const hsiTex = canvasTex(512, 512, (g, w, h) => {
+  g.fillStyle = "#101418"; g.beginPath(); g.arc(w / 2, h / 2, w / 2, 0, 6.3); g.fill();
+  g.strokeStyle = g.fillStyle = "#e8f2ec"; g.lineWidth = 3; g.font = "bold 44px Arial"; g.textAlign = "center"; g.textBaseline = "middle";
+  for (let d = 0; d < 360; d += 5) { const a = d * Math.PI / 180, r0 = w / 2 - (d % 30 ? (d % 10 ? 14 : 26) : 40), r1 = w / 2 - 4; g.beginPath(); g.moveTo(w / 2 + Math.sin(a) * r0, h / 2 - Math.cos(a) * r0); g.lineTo(w / 2 + Math.sin(a) * r1, h / 2 - Math.cos(a) * r1); g.stroke();
+    if (!(d % 30)) { const lbl = d === 0 ? "N" : d === 90 ? "E" : d === 180 ? "S" : d === 270 ? "W" : String(d / 10); g.save(); g.translate(w / 2 + Math.sin(a) * (w / 2 - 72), h / 2 - Math.cos(a) * (w / 2 - 72)); g.rotate(a); g.fillText(lbl, 0, 0); g.restore(); } }
+  g.fillStyle = "#8ee6a8"; g.beginPath(); g.moveTo(w / 2, h / 2 - 60); g.lineTo(w / 2 - 22, h / 2 + 50); g.lineTo(w / 2 + 22, h / 2 + 50); g.closePath(); g.fill();
+});
+const hsiDisc = new THREE.Mesh(new THREE.CircleGeometry(0.075, 48), new THREE.MeshBasicMaterial({ map: hsiTex }));
+const hsiPivot = new THREE.Group(); hsiPivot.position.set(0, 0.84, 4.02); hsiPivot.rotation.x = -0.35; hsiPivot.add(hsiDisc);
+const hsiLubber = new THREE.Mesh(new THREE.BoxGeometry(0.004, 0.02, 0.002), new THREE.MeshBasicMaterial({ color: 0xffb020 })); hsiLubber.position.set(0, 0.07, 0.003); hsiPivot.add(hsiLubber);
+// engine dials: RPM %, EGT °C, fuel flow kg/min
+function dial(label, max, x, y, z, redFrom) {
+  const tex = canvasTex(256, 256, (g, w, h) => {
+    g.fillStyle = "#0d1013"; g.beginPath(); g.arc(w / 2, h / 2, w / 2, 0, 6.3); g.fill();
+    g.strokeStyle = "#e8f2ec"; g.lineWidth = 3; g.fillStyle = "#e8f2ec"; g.font = "bold 24px Arial"; g.textAlign = "center"; g.textBaseline = "middle";
+    for (let i = 0; i <= 10; i++) { const a = (-135 + i * 27) * Math.PI / 180; const r0 = w / 2 - (i % 2 ? 14 : 24), r1 = w / 2 - 4; g.beginPath(); g.moveTo(w / 2 + Math.sin(a) * r0, h / 2 - Math.cos(a) * r0); g.lineTo(w / 2 + Math.sin(a) * r1, h / 2 - Math.cos(a) * r1); g.stroke(); if (!(i % 2)) g.fillText(String(Math.round(max * i / 10)), w / 2 + Math.sin(a) * (w / 2 - 44), h / 2 - Math.cos(a) * (w / 2 - 44)); }
+    if (redFrom !== undefined) { g.strokeStyle = "#ff5040"; g.lineWidth = 8; g.beginPath(); g.arc(w / 2, h / 2, w / 2 - 8, (-135 + 270 * redFrom - 90) * Math.PI / 180, (135 - 90) * Math.PI / 180); g.stroke(); }
+    g.fillStyle = "#9fb3a8"; g.font = "20px Arial"; g.fillText(label, w / 2, h / 2 + 50);
+  });
+  const g = new THREE.Group(); g.position.set(x, y, z); g.rotation.x = -0.35;
+  g.add(new THREE.Mesh(new THREE.CircleGeometry(0.045, 32), new THREE.MeshBasicMaterial({ map: tex })));
+  const needle = new THREE.Mesh(new THREE.BoxGeometry(0.004, 0.038, 0.002), new THREE.MeshBasicMaterial({ color: 0xffffff })); needle.position.set(0, 0.016, 0.003);
+  const np = new THREE.Group(); np.add(needle); np.position.z = 0.002; g.add(np);
+  const ring = new THREE.Mesh(new THREE.TorusGeometry(0.046, 0.005, 6, 32), matFrame); g.add(ring);
+  g.userData.needle = np; g.userData.max = max; return g;
+}
+const dialRpm = dial("RPM %", 100, 0.26, 1.02, 4.06, 0.97), dialEgt = dial("EGT °C", 1000, 0.38, 1.02, 4.06, 0.9), dialFf = dial("FF kg/min", 500, 0.5, 1.02, 4.06);
+const dialG = dial("G", 10, -0.26, 1.02, 4.06, 0.9), dialAlpha = dial("AOA °", 30, -0.38, 1.02, 4.06, 0.83), dialVsi = dial("VSI kft/m", 10, -0.5, 1.02, 4.06);
+function setDial(d, v) { d.userData.needle.rotation.z = -((Math.max(0, Math.min(d.userData.max, v)) / d.userData.max) * 270 - 135) * Math.PI / 180; }
+// mirrors: one rear camera rendered into a texture, split across three quads on the canopy bow
+const mirrorRT = new THREE.WebGLRenderTarget(768, 192);
+const mirrorCam = new THREE.PerspectiveCamera(110, 4, 0.5, 4000);
+function mirrorQuad(u0, u1, x, y, z, w, h, rotY) {
+  const geo = new THREE.PlaneGeometry(w, h); const uv = geo.attributes.uv;
+  for (let i = 0; i < uv.count; i++) uv.setX(i, u1 - (uv.getX(i)) * (u1 - u0));   // flipped: mirrors reverse left/right
+  const m = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ map: mirrorRT.texture })); m.position.set(x, y, z); m.rotation.y = Math.PI + rotY; m.rotation.x = 0.15;
+  const frame = new THREE.Mesh(new THREE.PlaneGeometry(w + 0.012, h + 0.012), matFrame); frame.position.set(x, y, z + 0.002); frame.rotation.y = Math.PI + rotY; frame.rotation.x = 0.15;
+  return [m, frame];
+}
+const mirrors = [...mirrorQuad(0.34, 0.66, 0, 1.86, 4.5, 0.22, 0.065, 0), ...mirrorQuad(0.0, 0.34, -0.42, 1.8, 4.45, 0.17, 0.06, 0.35), ...mirrorQuad(0.66, 1.0, 0.42, 1.8, 4.45, 0.17, 0.06, -0.35)];
+cockpit.add(adiPivot, adiBezel, adiWings, adiDot, hsiPivot, dialRpm, dialEgt, dialFf, dialG, dialAlpha, dialVsi, ...mirrors);
 cockpit.visible = false;
 jet.add(cockpit);
 jet.traverse(o => { if (o.isMesh) o.castShadow = true; });
@@ -906,6 +964,7 @@ const gfx = document.getElementById("gfx");
 function syncJetFromFdm() {
   jet.position.set(fs.pos[0], fs.pos[1], fs.pos[2]);
   jet.quaternion.set(fs.q[0], fs.q[1], fs.q[2], fs.q[3]);
+  jet.updateMatrixWorld(true);   // cameras use localToWorld this frame; a stale matrix put the eye metres behind the jet at speed
   vel.set(fs.vel[0], fs.vel[1], fs.vel[2]);
   state.speed = fs.V;
   fwd.set(0, 0, 1).applyQuaternion(jet.quaternion);
@@ -1030,7 +1089,7 @@ addEventListener("mousemove", e => {
   if (pilot.active) {
     pilot.yaw -= e.movementX * s; pilot.pitch = Math.max(-1.5, Math.min(1.5, pilot.pitch - e.movementY * s));
   } else {
-    head.yaw = Math.max(-2.6, Math.min(2.6, head.yaw - e.movementX * s));
+    head.yaw = state.cam === 2 ? head.yaw - e.movementX * s : Math.max(-2.6, Math.min(2.6, head.yaw - e.movementX * s));
     head.pitch = Math.max(-1.2, Math.min(1.2, head.pitch - e.movementY * s));
   }
 });
@@ -1417,6 +1476,7 @@ function stepCar(dt) {
     if (m.position.distanceTo(c.position) < 2.6 * sp.size && Math.abs(d.speed) > 6) { snd.play("explosion"); boom(m.position.clone().setY(m.position.y + 1), 4); scene.remove(m); monsters.splice(i, 1); flashFor("Splat", 800); }
   }
   // wheels, wheel, pilot follows car
+  c.updateMatrixWorld(true);
   for (const w of d.wheels) w.rotation.x += d.speed * dt / 0.42;
   d.wheels[0].rotation.y = d.wheels[1].rotation.y = d.steer * 0.5;
   d.wheelC.rotation.z = -d.steer * 1.2;
@@ -1487,6 +1547,7 @@ function stepMonsters(dt) {
 }
 // ---------- camera ----------
 const camPos = new THREE.Vector3(), camLook = new THREE.Vector3(), headQ = new THREE.Quaternion(), e = new THREE.Euler();
+const headLag = { x: 0, y: 0, z: 0, v: 0 };
 let orbit = 0;
 function updateCamera(dt) {
   let focus = jet.position;
@@ -1506,7 +1567,7 @@ function updateCamera(dt) {
       if (pilot.cam === 0) {
         pilotBody.visible = false; c.userData.cabin.visible = false;
         camera.position.copy(c.localToWorld(new THREE.Vector3(-0.4, 1.3, -0.1)));
-        camera.quaternion.copy(c.quaternion).multiply(headQ.setFromEuler(e.set(pilot.pitch, relYaw, 0, "YXZ")));
+        camera.quaternion.copy(c.quaternion).multiply(headQ.setFromEuler(e.set(pilot.pitch, relYaw + Math.PI, 0, "YXZ")));
       } else {
         pilotBody.visible = false; c.userData.cabin.visible = true;
         tmpV.set(0, 3, -9).multiplyScalar(c.userData.spec.size).applyAxisAngle(new THREE.Vector3(0, 1, 0), pilot.yaw - Math.PI);
@@ -1536,10 +1597,14 @@ function updateCamera(dt) {
     pilotBody.visible = false; cockpit.visible = state.alive; canopy.visible = true;
     stickBase.rotation.x = -ctl.pitch * 0.35; stickBase.rotation.z = -ctl.roll * 0.35;
     throttleLever.position.z = 2.95 + state.throttle * 0.5;
+    // head lag under G: eye sags ~3 cm per g with a 0.3 s lag, leans into side force
+    headLag.x += ((fs.ny || 0) * -0.03 - headLag.x) * Math.min(1, dt / 0.3);
+    headLag.y += (-(fs.nz - 1) * 0.028 - headLag.y) * Math.min(1, dt / 0.3);
+    headLag.z += (-(fs.V - (headLag.v || fs.V)) * 0.02 - headLag.z) * Math.min(1, dt / 0.4); headLag.v = fs.V;
     const shake = (fs.buffet || 0) * 0.035 + (fs.onGround && fs.V > 3 ? Math.min(0.02, fs.V / 3000) : 0) + Math.min(0.02, (fs.turbIntensity || 0) * 0.004 * Math.min(1, fs.qbar / 10000)) + (fs.abLit > 0.5 ? 0.003 : 0);
     const sx = (Math.random() - 0.5) * shake, sy = (Math.random() - 0.5) * shake;
-    camera.position.copy(jet.localToWorld(new THREE.Vector3(sx, 1.42 + sy, 3.45)));
-    headQ.setFromEuler(e.set(head.pitch + sy * 0.6, head.yaw + sx * 0.6, 0, "YXZ"));
+    camera.position.copy(jet.localToWorld(new THREE.Vector3(sx + headLag.x, 1.52 + sy + Math.max(-0.12, Math.min(0.06, headLag.y)), 3.35 + Math.max(-0.05, Math.min(0.05, headLag.z)))));
+    headQ.setFromEuler(e.set(head.pitch + sy * 0.6, head.yaw + sx * 0.6 + Math.PI, 0, "YXZ"));   // +π: cameras look down -Z, the nose is +Z
     camera.quaternion.copy(jet.quaternion).multiply(headQ);
     camera.up.copy(up);
     jet.visible = state.alive;
@@ -1552,17 +1617,170 @@ function updateCamera(dt) {
     camera.up.lerp(up, 1 - Math.pow(0.05, dt)).normalize();
     camera.lookAt(camLook);
     jet.visible = state.alive;
-  } else {                        // orbit
+  } else {                        // free-look: mouse/arrows orbit the jet
     canopy.visible = true; cockpit.visible = false; pilotBody.visible = false;
-    orbit += dt * 0.25;
-    const d = 45 * spec.size;
-    camera.position.set(jet.position.x + Math.cos(orbit) * d, jet.position.y + 12 * spec.size, jet.position.z + Math.sin(orbit) * d);
+    const d = 42 * spec.size, yaw = head.yaw + Math.PI, pitch = Math.max(-1.3, Math.min(1.3, head.pitch + 0.25));
+    camera.position.set(jet.position.x + Math.sin(yaw) * Math.cos(pitch) * d, jet.position.y + Math.sin(pitch) * d, jet.position.z + Math.cos(yaw) * Math.cos(pitch) * d);
+    const gh = Math.max(-6, terrainH(camera.position.x, camera.position.z)) + 1; if (camera.position.y < gh) camera.position.y = gh;
     camera.up.set(0, 1, 0); camera.lookAt(jet.position);
     jet.visible = state.alive;
   }
   sun.position.copy(focus).add(new THREE.Vector3(400, 900, 300));
   sun.target.position.copy(focus); sun.target.updateMatrixWorld();
   return focus;
+}
+
+// ---------- 3D instruments ----------
+const _q = new THREE.Quaternion(), _e = new THREE.Euler();
+function updateInstruments() {
+  // attitude: world-fixed ball minus heading so only pitch & roll show
+  const yaw = Math.atan2(fwd.x, fwd.z);
+  _q.setFromAxisAngle(new THREE.Vector3(0, 1, 0), yaw);
+  adiBall.quaternion.copy(jet.quaternion).invert().multiply(_q);
+  adiBall.rotateY(Math.PI);   // texture seam at the back
+  hsiDisc.rotation.z = yaw;   // rose turns against heading
+  setDial(dialRpm, fs.rpm * 100 * (fs.fuel > 0 ? 1 : 0));
+  setDial(dialEgt, 300 + fs.rpm * 450 + fs.abLit * 200);
+  setDial(dialFf, (fs.thrust || 0) * ((FDM.AC.sfcDry * (1 - fs.abLit) + FDM.AC.sfcAB * fs.abLit) * 2.83e-5) * 60);
+  setDial(dialG, fs.nz); setDial(dialAlpha, fs.alpha * 57.3); setDial(dialVsi, 5 + fs.vel[1] * 196.85 / 2000);
+}
+
+// ---------- HUD (canvas, conformal) ----------
+const hudc = document.getElementById("hudc"), hctx = hudc.getContext("2d");
+const HUD_COL = "#7fff9a";
+const _dir = new THREE.Vector3(), _camInv = new THREE.Quaternion();
+function hudProject(dir, out) {
+  _dir.copy(dir).applyQuaternion(_camInv);
+  if (_dir.z > -0.02) return false;
+  const f = 1 / Math.tan(camera.fov * Math.PI / 360);
+  out[0] = (_dir.x / -_dir.z * f / camera.aspect + 1) / 2 * hudc.width;
+  out[1] = (1 - _dir.y / -_dir.z * f) / 2 * hudc.height;
+  return true;
+}
+function dirAt(pitch, yaw, out) { out.set(Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), Math.cos(yaw) * Math.cos(pitch)); return out; }
+const _a = [0, 0], _b = [0, 0], _d1 = new THREE.Vector3(), _d2 = new THREE.Vector3();
+function drawHud() {
+  const dpr = Math.min(devicePixelRatio, 2);
+  if (hudc.width !== Math.floor(innerWidth * dpr) || hudc.height !== Math.floor(innerHeight * dpr)) { hudc.width = Math.floor(innerWidth * dpr); hudc.height = Math.floor(innerHeight * dpr); }
+  const W = hudc.width, H = hudc.height, g = hctx;
+  g.clearRect(0, 0, W, H);
+  if (pilot.active || !state.alive || state.paused) return;
+  const external = state.cam !== 0;
+  g.save();
+  g.strokeStyle = g.fillStyle = HUD_COL; g.lineWidth = Math.max(1, 1.6 * dpr); g.lineCap = "round";
+  g.shadowColor = "rgba(90,255,140,0.55)"; g.shadowBlur = 4 * dpr;
+  g.font = `${Math.round(13 * dpr)}px "Helvetica Neue", Arial, sans-serif`; g.textBaseline = "middle";
+  const KT = 1.944, FT = 3.281;
+  const V = fs.V * KT, alt = fs.pos[1] * FT, agl = (fs.agl || 0) * FT;
+  const yaw = Math.atan2(fwd.x, fwd.z), hdg = ((yaw * 180 / Math.PI) + 360) % 360;
+  const pitchDeg = Math.asin(Math.max(-1, Math.min(1, fwd.y))) * 180 / Math.PI;
+  const rollDeg = Math.atan2(new THREE.Vector3(1, 0, 0).applyQuaternion(jet.quaternion).y, up.y) * 180 / Math.PI;
+  // HUD box in angular terms around the boresight (center of screen in cockpit view)
+  const cx = W / 2, cy = external ? H * 0.5 : H * 0.47;
+  const hw = Math.min(W * 0.34, H * 0.42), hh = H * 0.30;
+  _camInv.copy(camera.quaternion).invert();
+
+  if (!external) {
+    // --- conformal: pitch ladder & horizon ---
+    g.save(); g.beginPath(); g.rect(cx - hw + 40 * dpr, cy - hh + 24 * dpr, 2 * hw - 80 * dpr, 2 * hh - 30 * dpr); g.clip();
+    for (let p = -90; p <= 90; p += 5) {
+      if (p !== 0 && Math.abs(p - pitchDeg) > 22) continue;
+      const isH = p === 0, w = (isH ? 14 : p % 10 ? 2.2 : 3.6) * Math.PI / 180, gap = (isH ? 2.5 : 1.6) * Math.PI / 180, pr = p * Math.PI / 180;
+      for (const side of [-1, 1]) {
+        if (!hudProject(dirAt(pr, yaw + side * gap, _d1), _a) || !hudProject(dirAt(pr, yaw + side * w, _d2), _b)) continue;
+        g.beginPath(); g.setLineDash(p < 0 ? [6 * dpr, 5 * dpr] : []); g.moveTo(_a[0], _a[1]); g.lineTo(_b[0], _b[1]);
+        if (!isH && p % 10 === 0) { // tabs point toward the horizon
+          const tab = (p > 0 ? 1 : -1) * 7 * dpr; g.lineTo(_b[0], _b[1] + tab);
+        }
+        g.stroke(); g.setLineDash([]);
+        if (!isH && p % 10 === 0) { g.textAlign = side < 0 ? "right" : "left"; g.fillText(String(Math.abs(p)), _b[0] + side * 6 * dpr, _b[1]); }
+      }
+    }
+    // --- flight-path marker (inertial velocity) ---
+    const vdir = fs.V > 8 ? _d1.set(fs.vel[0], fs.vel[1], fs.vel[2]).normalize() : _d1.copy(fwd);
+    if (hudProject(vdir, _a)) {
+      // cage the FPM at the HUD edge (dashed when caged, like the real thing)
+      const lx = cx - hw + 110 * dpr, rx = cx + hw - 110 * dpr, ty0 = cy - hh + 60 * dpr, by = cy + hh - 20 * dpr;
+      const caged = _a[0] < lx || _a[0] > rx || _a[1] < ty0 || _a[1] > by;
+      _a[0] = Math.max(lx, Math.min(rx, _a[0])); _a[1] = Math.max(ty0, Math.min(by, _a[1]));
+      if (caged) g.setLineDash([4 * dpr, 4 * dpr]);
+      const r = 7 * dpr; g.beginPath(); g.arc(_a[0], _a[1], r, 0, Math.PI * 2); g.stroke();
+      g.beginPath(); g.moveTo(_a[0] - r, _a[1]); g.lineTo(_a[0] - r - 14 * dpr, _a[1]); g.moveTo(_a[0] + r, _a[1]); g.lineTo(_a[0] + r + 14 * dpr, _a[1]); g.moveTo(_a[0], _a[1] - r); g.lineTo(_a[0], _a[1] - r - 8 * dpr); g.stroke();
+      // AoA bracket left of the FPM: 11° at the top, 15° at the bottom (on-speed = FPM between), caret at current alpha
+      const bx = _a[0] - 46 * dpr, bh = 44 * dpr;
+      g.beginPath(); g.moveTo(bx + 6 * dpr, _a[1] - bh / 2); g.lineTo(bx, _a[1] - bh / 2); g.lineTo(bx, _a[1] + bh / 2); g.lineTo(bx + 6 * dpr, _a[1] + bh / 2); g.stroke();
+      const ac = _a[1] + ((fs.alpha * 57.3) - 13) / 4 * bh / 2;
+      g.beginPath(); g.moveTo(bx - 7 * dpr, Math.max(_a[1] - bh, Math.min(_a[1] + bh, ac))); g.lineTo(bx - 1 * dpr, Math.max(_a[1] - bh, Math.min(_a[1] + bh, ac)) - 4 * dpr); g.lineTo(bx - 1 * dpr, Math.max(_a[1] - bh, Math.min(_a[1] + bh, ac)) + 4 * dpr); g.closePath(); g.fill();
+      g.setLineDash([]);
+    }
+    // boresight / gun cross
+    g.beginPath(); g.moveTo(cx - 10 * dpr, cy); g.lineTo(cx - 3 * dpr, cy); g.moveTo(cx + 3 * dpr, cy); g.lineTo(cx + 10 * dpr, cy); g.moveTo(cx, cy - 10 * dpr); g.lineTo(cx, cy - 3 * dpr); g.moveTo(cx, cy + 3 * dpr); g.lineTo(cx, cy + 10 * dpr); g.stroke();
+    g.restore();
+  }
+
+  // --- heading tape (top) ---
+  const ty = cy - hh + 10 * dpr, tw = hw * 0.9;
+  g.textAlign = "center";
+  g.save(); g.beginPath(); g.rect(cx - tw / 2, ty - 14 * dpr, tw, 30 * dpr); g.clip();
+  for (let d = -40; d <= 40; d += 5) {
+    const h = Math.round((hdg + d) / 5) * 5, x = cx + (h - hdg) / 40 * tw / 2 * 2 * 0.5 * 2;   // 40° across half-width
+    const xx = cx + ((h - hdg + 540) % 360 - 180) / 40 * tw / 2;
+    const major = h % 10 === 0; g.beginPath(); g.moveTo(xx, ty); g.lineTo(xx, ty + (major ? 8 : 4) * dpr); g.stroke();
+    if (major) g.fillText(String(((h % 360) + 360) % 360 / 10).padStart(2, "0"), xx, ty - 7 * dpr);
+  }
+  g.restore();
+  g.beginPath(); g.moveTo(cx, ty + 10 * dpr); g.lineTo(cx - 5 * dpr, ty + 17 * dpr); g.lineTo(cx + 5 * dpr, ty + 17 * dpr); g.closePath(); g.fill();
+  g.font = `bold ${Math.round(14 * dpr)}px "Helvetica Neue", Arial, sans-serif`;
+  g.strokeRect(cx - 22 * dpr, ty + 19 * dpr, 44 * dpr, 18 * dpr); g.fillText(String(Math.round(hdg) % 360).padStart(3, "0"), cx, ty + 28 * dpr);
+  g.font = `${Math.round(13 * dpr)}px "Helvetica Neue", Arial, sans-serif`;
+
+  // --- airspeed tape (left) and altitude tape (right) ---
+  function tape(x, side, value, step, span, fmt, boxW) {
+    const th = hh * 1.1;
+    g.save(); g.beginPath(); g.rect(x - (side < 0 ? boxW + 30 * dpr : 0), cy - th / 2, boxW + 30 * dpr, th); g.clip();
+    const v0 = Math.floor((value - span / 2) / step) * step;
+    for (let v = v0; v <= value + span / 2; v += step) {
+      if (v < 0) continue;
+      const y = cy - (v - value) / span * th, major = Math.round(v / step) % 2 === 0;
+      g.beginPath(); g.moveTo(x, y); g.lineTo(x + side * (major ? 10 : 5) * dpr, y); g.stroke();
+      if (major) { g.textAlign = side < 0 ? "right" : "left"; g.fillText(fmt(v), x + side * 14 * dpr, y); }
+    }
+    g.restore();
+    // boxed current value
+    g.font = `bold ${Math.round(15 * dpr)}px "Helvetica Neue", Arial, sans-serif`;
+    const bx = side < 0 ? x - 16 * dpr - boxW : x + 16 * dpr;
+    g.clearRect(bx, cy - 11 * dpr, boxW, 22 * dpr); g.strokeRect(bx, cy - 11 * dpr, boxW, 22 * dpr);
+    g.textAlign = "center"; g.fillText(fmt(value), bx + boxW / 2, cy);
+    g.beginPath(); g.moveTo(x, cy); g.lineTo(x - side * 6 * dpr, cy - 5 * dpr); g.lineTo(x - side * 6 * dpr, cy + 5 * dpr); g.closePath(); g.fill();
+    g.font = `${Math.round(13 * dpr)}px "Helvetica Neue", Arial, sans-serif`;
+  }
+  tape(cx - hw, -1, V, 10, 120, v => String(Math.round(v)), 54 * dpr);
+  tape(cx + hw, 1, alt, 100, 1200, v => String(Math.round(v)), 64 * dpr);
+  g.textAlign = "right";
+  g.fillText(`M ${fs.M.toFixed(2)}`, cx - hw - 16 * dpr, cy + hh * 0.62);
+  g.fillText(`G ${fs.nz.toFixed(1)}`, cx - hw - 16 * dpr, cy + hh * 0.62 + 18 * dpr);
+  g.fillText(`α ${(fs.alpha * 57.3).toFixed(1)}`, cx - hw - 16 * dpr, cy + hh * 0.62 + 36 * dpr);
+  g.fillText(`max ${(fs.maxG || 1).toFixed(1)}`, cx - hw - 16 * dpr, cy + hh * 0.62 + 54 * dpr);
+  g.textAlign = "left";
+  const vs = fs.vel[1] * 196.85;
+  g.fillText(`${vs >= 0 ? "+" : ""}${Math.round(vs / 10) * 10}`, cx + hw + 16 * dpr, cy + hh * 0.62);
+  if (agl < 5000) g.fillText(`R ${Math.max(0, Math.round(agl))}`, cx + hw + 16 * dpr, cy + hh * 0.62 + 18 * dpr);
+  g.fillText(`${Math.round(fs.fuel)} kg`, cx + hw + 16 * dpr, cy + hh * 0.62 + 36 * dpr);
+  // status line
+  g.textAlign = "center";
+  const status = [FDM.Params.fbw ? "FBW" : "DIRECT", gearAnim > 0.95 ? "GEAR" : gearAnim > 0.05 ? "GEAR···" : "", FDM.Params.flap ? (FDM.Params.flap >= 1 ? "FLAP" : "FLAP½") : "", FDM.Params.speedbrake ? "SB" : "", fs.abLit > 0.5 ? "AB" : "", fs.onGround && keys.KeyB ? "BRK" : ""].filter(Boolean).join("  ");
+  g.textAlign = "right"; g.fillText(status, cx - hw - 16 * dpr, cy + hh * 0.62 + 72 * dpr); g.textAlign = "center";
+  // warnings (flashing)
+  const warnTxt = [];
+  if (fs.overG) warnTxt.push("OVER G");
+  if (fs.alpha * 57.3 > 22 && fs.V > 30 && !fs.onGround) warnTxt.push("STALL");
+  if (!fs.onGround && agl < 300 && fs.vel[1] < -12 && !FDM.Params.gearDown) warnTxt.push("PULL UP");
+  if (!fs.onGround && agl < 1500 && V < 200 && !FDM.Params.gearDown) warnTxt.push("GEAR");
+  if (fs.fuel < 400) warnTxt.push("FUEL");
+  if (fs.gearDamaged) warnTxt.push("GEAR DMG");
+  if (fs.airframeDamage > 0.02) warnTxt.push("AIRFRAME");
+  if (warnTxt.length && Math.floor(performance.now() / 350) % 2 === 0) { g.fillStyle = g.strokeStyle = "#ff8a6a"; g.shadowColor = "rgba(255,120,90,0.6)"; g.font = `bold ${Math.round(16 * dpr)}px "Helvetica Neue", Arial, sans-serif`; g.fillText(warnTxt.join("   "), cx, cy - hh * 0.45); }
+  g.restore();
 }
 
 // ---------- HUD ----------
@@ -1586,7 +1804,10 @@ function hud(focus) {
   speedbrakeMesh.rotation.x = -FDM.Params.speedbrake * 0.9; flapL.rotation.x = flapR.rotation.x = FDM.Params.flap * 0.5;
   flame.scale.setScalar(0.2 + fs.rpm * (1 + fs.abLit * 1.8));
   matFlame.opacity = Math.min(0.95, fs.rpm * 0.35 + fs.abLit * 0.6);
-  el("thr").style.opacity = el("ammo").style.opacity = el("reticle").style.opacity = pilot.active ? 0 : 1;
+  el("thr").style.opacity = el("ammo").style.opacity = pilot.active ? 0 : 1;
+  const inJet = !pilot.active && state.alive;
+  el("reticle").style.opacity = inJet ? 0 : (pilot.active ? 0 : 1);
+  el("speed").style.opacity = el("alt").style.opacity = el("hdg").style.opacity = el("boost").style.opacity = inJet ? 0 : 1;
   warn.style.display = !pilot.active && state.alive && agl < 60 * spec.size && vel.y < -15 ? "block" : "none";
   // G vision overlay: grey tunnel -> black; red-out
   if (!pilot.active && state.alive) {
@@ -1601,14 +1822,14 @@ function hud(focus) {
     } else { gfx.style.opacity = 0; gfx.style.backdropFilter = gfx.style.webkitBackdropFilter = ""; }
   } else gfx.style.opacity = 0;
   const ae = el("aero");
-  if (!pilot.active) {
+  if (false) {
     ae.style.opacity = 1;
     ae.innerHTML = `M ${fs.M.toFixed(2)}<br>α ${(fs.alpha * 57.3).toFixed(1)}°<br>G ${fs.nz.toFixed(1)}<br>${(fs.fuel).toFixed(0)} kg<br>${FDM.Params.fbw ? "FBW" : "DIRECT"}${fs.abLit > 0.5 ? " · AB" : ""}${fs.onGround && keys.KeyB ? " · BRK" : ""}<br>${gearAnim > 0.95 ? "GEAR DN" : gearAnim < 0.05 ? "gear up" : "GEAR ···"}${FDM.Params.flap ? ` · FLAP ${FDM.Params.flap >= 1 ? "FULL" : "½"}` : ""}${FDM.Params.speedbrake ? " · SB" : ""}${fs.gearDamaged ? " · GEAR DMG" : ""}${fs.airframeDamage > 0.02 ? ` · AIRFRAME ${(fs.airframeDamage * 100).toFixed(0)}%` : ""}<br>${fs.overG ? "<b style='color:#ff8a6a'>OVER G</b> " : ""}max ${(fs.maxG || 1).toFixed(1)} g · wind ${(FDM.Params.windSpeed * 1.944).toFixed(0)} kt/${String(Math.round(FDM.Params.windDirDeg)).padStart(3, "0")}${fs.groundEffect > 0.05 ? " · GND EFX" : ""}`;
   } else ae.style.opacity = 0;
 }
 
 // ---------- loop ----------
-let last = performance.now();
+let last = performance.now(), frameNo = 0;
 function loop(now) {
   const dt = Math.min(0.05, (now - last) / 1000); last = now;
   if (!state.paused) {
@@ -1634,7 +1855,20 @@ function loop(now) {
   updateChunks(focus.x, focus.z);
   water.position.x = focus.x; water.position.z = focus.z;
   hud(focus); updateTouchButtons(); snd.update(dt);
+  if (!pilot.active && state.cam === 0 && state.alive) {
+    updateInstruments();
+    // mirrors: rear camera from the headrest, every other frame
+    if ((frameNo++ & 1) === 0) {
+      mirrorCam.position.copy(jet.localToWorld(new THREE.Vector3(0, 1.75, 3.2)));
+      mirrorCam.quaternion.copy(jet.quaternion);   // camera -Z = jet tail
+      mirrorCam.up.copy(up);
+      const vis = cockpit.visible; cockpit.visible = false; seatBack.visible = true;
+      renderer.setRenderTarget(mirrorRT); renderer.render(scene, mirrorCam); renderer.setRenderTarget(null);
+      cockpit.visible = vis;
+    }
+  }
   renderer.render(scene, camera);
+  drawHud();
   requestAnimationFrame(loop);
 }
 requestAnimationFrame(loop);
